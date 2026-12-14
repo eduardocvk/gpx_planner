@@ -2177,3 +2177,89 @@ body:has(#vistaAnalizar:not(.hidden)) > footer { display: none; }
 .fountain-status { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1000; max-width: calc(100% - 130px); padding: 8px 12px; border-radius: 12px; background: #fffffff2; box-shadow: 0 3px 16px #0f172a22; font-size: 12px; }
 .fountain-status:empty { display: none; }
 @media (max-width: 900px) { #vistaAnalizar { --analyzer-header: 58px; } }
+
+
+/* Planner workspace */
+#vistaCrear { --rail: 390px; --dock: min(660px, calc(100% - var(--rail) - 144px)); }
+#vistaCrear.panel-closed { --rail: 0px; }
+.panel-closed #planPanel { display:none; }
+#togglePlan, #toggleProfile {
+  display:flex; align-items:center; justify-content:center; gap:8px;
+  min-height:40px; padding:0 14px; border-radius:12px; font-size:13px;
+  font-weight:750; cursor:pointer; color:white; background:#126844;
+}
+#togglePlan {
+  position:absolute; z-index:1050; top:12px; left:calc(var(--rail) + 10px);
+  background:white; color:#154936; box-shadow:0 3px 15px #102e2826;
+}
+#togglePlan[aria-expanded=true] span { font-size:0; }
+#togglePlan[aria-expanded=true] span::after { content:'×'; font-size:22px; }
+#vistaCrear .leaflet-top.leaflet-left { left:var(--rail); top:54px; }
+#vistaCrear .leaflet-top.leaflet-right { top:2px; z-index:1100; }
+#vistaCrear .creator-actions { right:72px; top:12px; padding:4px; }
+#vistaCrear .creator-action-btn { min-height:34px; min-width:34px; justify-content:center; }
+#vistaCrear .planner-map-stage #mapCrear { min-height:0; }
+#vistaCrear #creatorSaveStatus { top:76px; left:calc(50% + var(--rail)/2); pointer-events:none; }
+#creatorSaveStatus:not(:empty) { background:white; border-radius:10px; padding:10px; box-shadow:0 4px 16px #13291d33; }
+#profileDock {
+  position:absolute; z-index:950; bottom:20px; left:calc(50% + var(--rail)/2);
+  width:var(--dock); transform:translateX(-50%); overflow:hidden; background:white;
+  box-shadow:0 6px 26px #142c2833; border-radius:18px;
+}
+#profileDock .planner-stats, #profileDock .planner-profile {
+  width:100%; margin:0; box-shadow:none !important; transform:none; border:none;
+}
+#profileDock .planner-stats { justify-content:space-between; }
+#profileDock .planner-stats p[id] { color:#133f30; }
+#profileDock .planner-profile { display:none; }
+.profile-open #profileDock .planner-profile { display:block; }
+.profile-open #toggleProfile span { transform:rotate(180deg); }
+#chartCrear { height:clamp(115px,21svh,200px); }
+#vistaCrear .planner-map-stage { position:relative; }
+#vistaCrear #creatorProfile { width:100%; }
+#planPanel { align-self:start; }
+#planPanel .planner-sidebar-content { gap:14px; }
+#planPanel .creator-name-actions { order:4; border-top:1px solid #e4ebe5; padding-top:12px; }
+#planPanel .planner-sidebar-content > :has(#gpxFile) { order:5; }
+#planPanel label.block[for=gpxFile] { display:none; }
+#planPanel .creator-import-btn { width:100%; justify-content:center; color:#146b47; }
+#planPanel .planner-waypoint-input { font-size:13px; }
+#planPanel .planner-waypoint-row:focus-within { z-index:2; border-color:#168646; }
+#planPanel .planner-waypoint-results { left:0; right:0; }
+.route-menu { display:grid; }
+.route-menu button { text-align:left; font-weight:650; padding:10px; cursor:pointer; border-radius:8px; }
+.route-menu button:hover { background:#e6f5eb; }
+@media (min-width:901px) {
+  #vistaCrear:not(.hidden) { grid-template-rows:minmax(400px, calc(100dvh - 64px)) auto; }
+  #profileDock { grid-area:1 / 1 / 2 / -1; }
+  #vistaCrear .planner-surface { margin:12px auto; }
+}
+@media (max-width:1160px) {
+  #vistaCrear .creator-action-btn span { display:none; }
+}
+@media (max-width:900px) {
+  #vistaCrear { --rail:0px; --dock:calc(100% - 24px); --map-height:max(390px,68svh); }
+  #vistaCrear.panel-closed { --map-height:max(390px,calc(100dvh - 58px)); }
+  #vistaCrear .planner-map-stage #mapCrear { height:var(--map-height) !important; }
+  #profileDock { bottom:auto; top:calc(var(--map-height) - 22px); transform:translate(-50%,-100%); }
+  #profileDock .planner-stats { padding:7px 10px; min-height:54px; }
+  #toggleProfile { padding:0 9px; gap:3px; font-size:12px; }
+  #profileDock p[id] { font-size:14px; }
+  #planPanel { margin:0; width:100%; border-radius:0 !important; box-shadow:none !important; }
+  #planPanel::before { display:none; }
+  #vistaCrear .analyzer-location-control { flex-direction:column; right:10px; top:68px; bottom:auto; }
+  #vistaCrear .creator-actions { left:50%; right:auto; transform:translateX(-50%); top:12px; }
+  #vistaCrear .creator-action-btn { padding:6px; min-width:30px; }
+  #vistaCrear #creatorSaveStatus { max-width:calc(100% - 120px); }
+  #vistaCrear .leaflet-control-layers-expanded { max-width:calc(100vw - 24px); }
+  #vistaCrear .planner-map-stage:has(.leaflet-control-layers-expanded) .creator-actions,
+  #vistaCrear .planner-map-stage:has(.leaflet-control-layers-expanded) .analyzer-location-control { visibility:hidden; }
+}
+@media (max-width:440px) {
+  #togglePlan { font-size:0; width:40px; gap:0; }
+  #togglePlan span { font-size:18px; }
+  #vistaCrear .creator-actions { gap:0; }
+  .app-header-inner { padding:0 8px; }
+  .app-nav-button { padding:0 6px; }
+  .app-brand-name { font-size:14px; }
+}

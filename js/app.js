@@ -4,7 +4,7 @@
 // =============================================
 
 // --- Constants ---
-const DB_NAME = 'gpx-tracker-db';
+const DB_NAME = 'gpx-planner-db';
 const DB_VERSION = 1;
 const STORE_NAME = 'tracks';
 
@@ -77,7 +77,7 @@ function updateCloudAccountUI() {
 }
 
 async function initializeCloudAuth() {
-  localStorage.removeItem('gpx_cloud_url');
+
   if (!supabaseClient) {
     updateCloudAccountUI();
     const message = document.getElementById('cloudAuthMessage');
@@ -138,9 +138,9 @@ async function signOutFromCloud() {
   if (error) alert(`No se pudo cerrar la sesión: ${error.message}`);
 }
 
-function openDB() {
+function openDatabase(name) {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    const req = indexedDB.open(name, DB_VERSION);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -225,230 +225,237 @@ function restoreCloudTrack(t) {
   return track;
 }
 
-async function getCloudTracks() {
-  if (!supabaseClient || !cloudSession?.user) return null;
+// Copy legacy data once. Only Planner ever writes to the new database.
+let plannerDB;
+function openDB() {
+  if (!plannerDB) plannerDB = (async () => {
+    const db = await openDatabase(DB_NAME);
+    if (!localStorage.getItem('planner-migrated-v1')) {
+      const legacy = await openDatabase('gpx-tracker-db');
+      const tracks = await readRows(legacy);
+      legacy.close();
+      const existing = new Set((await readRows(db)).map(t => String(t.id)));
+      await writeRows(db, tracks.filter(t => !existing.has(String(t.id))).map(t => ({...t, legacy: true})));
+      localStorage.setItem('planner-migrated-v1', '1');
+    }
+    return db;
+  })().catch(error => { plannerDB = null; throw error; });
+  return plannerDB;
+}
 
-  try {
-    const { data, error } = await supabaseClient
-      .from('tracks')
-      .select('data, updated_at')
-      .order('updated_at', { ascending: false });
+function readRows(db) {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(STORE_NAME).objectStore(STORE_NAME).getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
 
+function writeRows(db, rows, remove = []) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    remove.forEach(key => store.delete(key));
+    rows.forEach(row => store.put(row));
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+function ownerId() { return cloudSession?.user?.id || ''; }
+
+async function localRows(owner = ownerId()) {
+  return (await readRows(await openDB())).filter(t => !t.owner || t.owner === owner);
+}
+
+async function getLocalTracks() {
+  return (await localRows()).filter(t => !t.deleted).sort((a,b) => Date.parse(b.fecha) - Date.parse(a.fecha));
+}
+
+// Serialize edits and sync across tabs so a late download cannot undo a local edit.
+let pendingLibrary = Promise.resolve();
+function libraryTask(action) {
+  const owner = ownerId();
+  const run = () => {
+    if (owner !== ownerId()) throw new Error('Ha cambiado la sesión');
+    return action(owner);
+  };
+  const task = pendingLibrary.then(() => navigator.locks
+    ? navigator.locks.request('gpx-planner-library', run) : run());
+  pendingLibrary = task.catch(() => {});
+  return task;
+}
+
+function syncDecision(local, remote) {
+  if (!local) return 'download';
+  if (local.deleted) return remote ? 'delete' : 'forget';
+  if (!remote) {
+    if (local.localOnly) return 'skip';
+    if (local.legacy && local.inCloud) return 'keepLocal';
+    return local.inCloud ? 'forget' : 'upload';
+  }
+  const delta = Date.parse(local.updatedAt || local.fecha) - Date.parse(remote.updated_at);
+  if (local.inCloud) return delta === 0 && !local.legacy ? 'skip' : 'download';
+  if (local.syncedAt && Date.parse(local.syncedAt) !== Date.parse(remote.updated_at)) return 'download';
+  return delta > 0 ? 'upload' : 'download';
+}
+
+async function synchronizeLibrary(owner) {
+  if (!owner) return;
+  const db = await openDB();
+  const local = new Map((await localRows(owner)).map(t => [String(t.id), t]));
+  const remote = new Map();
+  const table = () => {
+    if (owner !== ownerId()) throw new Error('Ha cambiado la sesión');
+    return supabaseClient.from('tracks');
+  };
+  // Only fetch the index until we know which GPX files actually changed.
+  for (let offset = 0; ; offset += 200) {
+    const { data, error } = await table().select('id,updated_at').eq('user_id', owner)
+      .order('id').range(offset, offset + 199);
+    if (error || !data) throw error || new Error('Sin respuesta');
+    for (const row of data) remote.set(String(row.id), row);
+    if (data.length < 200) break;
+  }
+  const downloads = [];
+  const variants = new Map();
+  const variant = t => ({...t, owner, id:Date.now()+Math.floor(Math.random()*1e6), nombre:t.nombre+' (copia local)', syncedAt:null});
+  for (const id of new Set([...local.keys(), ...remote.keys()])) {
+    const track = local.get(id);
+    const row = remote.get(id);
+    const action = syncDecision(track, row);
+    if (action === 'download') {
+      // Preserve competing offline edits as separate variants.
+      if (track && !track.inCloud && Date.parse(track.updatedAt || track.fecha) !== Date.parse(row.updated_at)) {
+        variants.set(id,variant(track));
+      }
+      downloads.push(id);
+    }
+    if (action === 'keepLocal') {
+      // An unverified legacy copy must remain accessible without re-uploading it.
+      await writeRows(db, [{...track, owner, inCloud:false, localOnly:true}]);
+    }
+
+    if (action === 'delete') {
+      const {error} = await table().delete().eq('user_id', owner).eq('id', id);
+      if (error) throw error;
+    }
+    if (action === 'delete' || action === 'forget') await writeRows(db, [], [track.id]);
+    if (action === 'upload') {
+      if (!row && track.syncedAt) {
+        // A remote deletion wins for the original ID. Keep the offline edit as a variant.
+        await writeRows(db, [variant(track)], [track.id]);
+        continue;
+      }
+      const updated_at = new Date(track.updatedAt || track.fecha || Date.now()).toISOString();
+      const data = prepareTrackForCloud({...track, updatedAt: updated_at});
+      delete data.owner;
+      delete data.localOnly;
+      delete data.legacy;
+      delete data.syncedAt;
+      const request = row
+        ? table().update({data, updated_at}).eq('user_id', owner).eq('id', id).eq('updated_at', row.updated_at)
+        : table().insert({user_id: owner, id, data, updated_at});
+      const {error} = await request.select('id').single();
+      if (error) throw error;
+      await writeRows(db, [{...track, updatedAt: updated_at, syncedAt:updated_at, inCloud:true, legacy:false, owner}]);
+    }
+  }
+  for (let i = 0; i < downloads.length; i += 10) {
+    const {data, error} = await table().select('id,data,updated_at').eq('user_id', owner).in('id', downloads.slice(i,i+10));
     if (error) throw error;
-    return (data || []).map(row => restoreCloudTrack({
-      ...(row.data || {}),
-      updatedAt: row.data?.updatedAt || row.updated_at
-    }));
-  } catch (err) {
-    console.warn('Supabase fetch warning:', err);
-    return null;
+    const changes = [];
+    for (const row of data) {
+      const key = String(row.id);
+      if (variants.has(key)) changes.push(variants.get(key));
+      changes.push(restoreCloudTrack({...row.data, owner,
+        id: local.get(key)?.id ?? row.data.id ?? row.id, updatedAt: row.updated_at, syncedAt:row.updated_at}));
+    }
+    await writeRows(db, changes);
   }
 }
 
-async function syncTracksToCloud(tracksArray) {
-  if (!supabaseClient || !cloudSession?.user) {
-    return { ok: false, signedOut: true, message: 'Inicia sesión para sincronizar.' };
-  }
-  if (!tracksArray || tracksArray.length === 0) return { ok: true };
-
+async function loadHistory() {
+  const owner = ownerId();
   try {
-    const now = new Date().toISOString();
-    const rows = tracksArray
-      .filter(t => t?.id !== undefined && t?.id !== null)
-      .map(t => ({
-        user_id: cloudSession.user.id,
-        id: String(t.id),
-        data: prepareTrackForCloud({
-          ...t,
-          updatedAt: t.updatedAt || t.fecha || now
-        }),
-        updated_at: t.updatedAt || t.fecha || now
-      }));
-
-    const { error } = await supabaseClient
-      .from('tracks')
-      .upsert(rows, { onConflict: 'user_id,id' });
-
-    if (error) throw error;
-
-    for (const t of tracksArray) {
-      if (t?.id !== undefined && t?.id !== null) {
-        await saveTrackToLocalDB({ ...t, inCloud: true });
-      }
+    const local = await getLocalTracks();
+    if (owner !== ownerId()) return;
+    renderHistoryTable(local);
+    setCloudSyncState(owner ? 'syncing' : 'local');
+    if (!owner) return;
+    await libraryTask(synchronizeLibrary);
+    const fresh = await getLocalTracks();
+    if (owner !== ownerId()) return;
+    renderHistoryTable(fresh);
+    if (fresh.some(t => !t.inCloud && !t.localOnly)) {
+      setCloudSyncState('error', 'Hay copias locales pendientes de sincronización');
+      return false;
     }
-    return { ok: true };
-  } catch (err) {
-    console.error('Supabase save error:', err);
-    return { ok: false, message: err.message || 'Error de conexión con Supabase' };
+    setCloudSyncState('synced');
+    return true;
+  } catch (error) {
+    if (owner === ownerId()) setCloudSyncState('error');
+    console.warn('Sincronización pendiente', error.message);
+    return false;
   }
 }
 
 async function forceSyncAllToCloud() {
   const btn = document.getElementById('btnForceSync');
-  if (btn) btn.disabled = true;
-  setCloudSyncState('syncing');
-
+  btn.disabled = true;
   try {
-    if (!cloudSession?.user) {
-      document.getElementById('cloudEmail')?.focus();
-      throw new Error('Inicia sesión con tu correo antes de subir los tracks.');
-    }
-
-    const localTracks = await getLocalTracks();
-    const cloudTracks = await getCloudTracks();
-    const mergedTracks = mergeTracks(localTracks, cloudTracks || []);
-
-    const result = await syncTracksToCloud(mergedTracks);
-
-    if (result.ok) {
-      const freshLocal = await getLocalTracks();
-      renderHistoryTable(freshLocal);
-
-      setCloudSyncState('synced', `${freshLocal.length} rutas sincronizadas`);
-    } else {
-      setCloudSyncState('error');
-      alert('Detalle del error al subir a la nube: ' + (result.message || 'Error de red'));
-    }
-  } catch (err) {
-    setCloudSyncState('error');
-    alert('Error al forzar la subida: ' + err.message);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+    if (!await loadHistory()) alert('No se pudo completar la sincronización. Se conservan los cambios locales.');
+  } finally { btn.disabled = !ownerId(); }
 }
-
-async function saveTrackToLocalDB(track) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const req = tx.objectStore(STORE_NAME).put(track);
-    req.onsuccess = () => resolve(req.result);
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-async function getLocalTracks() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).getAll();
-    req.onsuccess = () => resolve(req.result.reverse());
-    req.onerror = () => reject(req.error);
-  });
-}
+window.addEventListener('online', () => { if (ownerId()) loadHistory(); });
 
 function normalizeTrackName(name) {
   return String(name || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('es');
 }
 
-async function deleteLocalTrackIds(ids) {
-  if (!ids?.length) return;
-  const keys = new Set(ids.flatMap(id => [id, String(id), !isNaN(id) ? Number(id) : id]));
-  const db = await openDB();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    keys.forEach(id => store.delete(id));
-    tx.oncomplete = resolve;
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-async function getAllTracks() {
-  // 1. Try to fetch latest tracks from cloud
-  const cloudTracks = await getCloudTracks();
-  if (cloudTracks !== null) {
-    // Save/cache all cloud tracks into IndexedDB
-    for (const t of cloudTracks) {
-      if (t && t.id) await saveTrackToLocalDB(t);
-    }
-    return cloudTracks;
-  }
-
-  // 2. Fallback to local IndexedDB if offline
-  return getLocalTracks();
-}
-
 async function saveTrackToDB(track) {
-  const localTracks = await getLocalTracks();
-  const normalizedName = normalizeTrackName(track.nombre);
-  const sameNameTracks = localTracks
-    .filter(existing => normalizeTrackName(existing.nombre) === normalizedName)
-    .sort((a, b) => new Date(b.updatedAt || b.fecha || 0) - new Date(a.updatedAt || a.fecha || 0));
+  return libraryTask(async owner => {
+    const localTracks = await getLocalTracks();
+    const normalizedName = normalizeTrackName(track.nombre);
+    const sameNameTracks = localTracks
+      .filter(existing => normalizeTrackName(existing.nombre) === normalizedName)
+      .sort((a, b) => new Date(b.updatedAt || b.fecha || 0) - new Date(a.updatedAt || a.fecha || 0));
 
-  const currentId = track.id !== undefined && track.id !== null ? String(track.id) : null;
-  const targetExists = currentId && sameNameTracks.some(existing => String(existing.id) === currentId);
-  const willOverwrite = sameNameTracks.length > 0 && (!currentId || targetExists || sameNameTracks.some(existing => String(existing.id) !== currentId));
+    const currentId = track.id !== undefined && track.id !== null ? String(track.id) : null;
+    const targetExists = currentId && sameNameTracks.some(existing => String(existing.id) === currentId);
+    const willOverwrite = sameNameTracks.length > 0 && (!currentId || targetExists || sameNameTracks.some(existing => String(existing.id) !== currentId));
 
-  if (willOverwrite) {
-    const duplicateCount = sameNameTracks.length;
-    const message = duplicateCount > 1
-      ? `Ya existen ${duplicateCount} tracks llamados “${track.nombre}”. Se conservará uno y se sobrescribirá con esta versión. ¿Continuar?`
-      : `Ya existe un track llamado “${track.nombre}”. Se sobrescribirá y solo quedará una copia. ¿Continuar?`;
-    if (!confirm(message)) return { cancelled: true, cloudSaved: Boolean(cloudSession?.user) };
-  }
-
-  if (!track.id) {
-    track.id = sameNameTracks[0]?.id || (Date.now() + Math.floor(Math.random() * 1000));
-  }
-  track.updatedAt = new Date().toISOString();
-
-  await saveTrackToLocalDB(track);
-
-  const duplicateIds = sameNameTracks
-    .filter(existing => String(existing.id) !== String(track.id))
-    .map(existing => existing.id);
-  await deleteLocalTrackIds(duplicateIds);
-
-  if (cloudSession?.user) {
-    if (duplicateIds.length) {
-      const { error: deleteError } = await supabaseClient
-        .from('tracks')
-        .delete()
-        .in('id', duplicateIds.map(String));
-      if (deleteError) throw deleteError;
+    if (willOverwrite) {
+      const duplicateCount = sameNameTracks.length;
+      const message = duplicateCount > 1
+        ? `Ya existen ${duplicateCount} tracks llamados “${track.nombre}”. Se conservará uno y se sobrescribirá con esta versión. ¿Continuar?`
+        : `Ya existe un track llamado “${track.nombre}”. Se sobrescribirá y solo quedará una copia. ¿Continuar?`;
+      if (!confirm(message)) return { cancelled: true, cloudSaved: Boolean(cloudSession?.user) };
     }
-    const allLocal = await getLocalTracks();
-    const result = await syncTracksToCloud(allLocal);
-    if (!result.ok) throw new Error(result.message || 'No se pudo sincronizar');
-  }
 
-  return {
-    cloudSaved: Boolean(cloudSession?.user),
-    overwritten: willOverwrite,
-    id: track.id
-  };
+    if (!track.id) {
+      track.id = sameNameTracks[0]?.id || (Date.now() + Math.floor(Math.random() * 1000));
+    }
+    track.updatedAt = new Date().toISOString();
+
+    const before = localTracks.find(t => String(t.id) === String(track.id));
+    const syncedAt = before?.syncedAt || (before?.inCloud ? before.updatedAt || before.fecha : null);
+    const duplicates = sameNameTracks.filter(t => String(t.id) !== String(track.id));
+    const pending = owner ? duplicates.map(t => ({id:t.id, owner, deleted:true})) : [];
+    await writeRows(await openDB(), [{...track, owner, syncedAt, localOnly:false, inCloud:false, legacy:false}, ...pending], duplicates.map(t => t.id));
+    return { cloudSaved:false, overwritten:willOverwrite, id:track.id };
+  });
 }
 
 async function deleteTrackFromDB(id) {
-  const targetId = (typeof id === 'string' && !isNaN(id)) ? Number(id) : id;
-
-  // 1. Delete from local IndexedDB (try both Number and String key types)
-  const db = await openDB();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    store.delete(targetId);
-    store.delete(String(targetId));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+  await libraryTask(async owner => {
+    const target = (await getLocalTracks()).find(t => String(t.id) === String(id));
+    if (!target) return;
+    const db = await openDB();
+    if (owner) await writeRows(db, [{id:target.id, owner, deleted:true}]);
+    else await writeRows(db, [], [target.id]);
   });
-
-  // 2. Delete the same track in Supabase. Other cloud tracks are untouched.
-  const remaining = await getLocalTracks();
-
-  if (cloudSession?.user) {
-    const { error } = await supabaseClient
-      .from('tracks')
-      .delete()
-      .eq('id', String(id));
-    if (error) throw error;
-  }
-
-  // 3. Re-render table
-  renderHistoryTable(remaining);
 }
-
 
 // =============================================
 // 2. GPX PARSER
@@ -971,10 +978,9 @@ function initMap() {
 
   analysisFountainsLayer = L.layerGroup();
 
-  L.control.layers({
-    '🗺️ Mapa': osmLayer,
-    '🛰️ Satélite': satLayer
-  }, {
+  const analysisLayers = { '🗺️ Mapa': osmLayer, '🛰️ Satélite': satLayer };
+  addVectorMap(osmLayer, analysisLayers, map, false);
+  L.control.layers(analysisLayers, {
     '🚰 Fuentes de agua potable': analysisFountainsLayer
   }, { position: 'topright' }).addTo(map);
 
@@ -1612,7 +1618,7 @@ async function consumeSharedGPX() {
   }
 
   try {
-    const cache = await caches.open('gpx-tracker-shared-v1');
+    const cache = await caches.open('gpx-planner-shared-v1');
     const cacheKey = new URL('./__shared-gpx', document.baseURI).href;
     const response = await cache.match(cacheKey);
     if (!response) throw new Error('No se encontró el archivo compartido');
@@ -1656,6 +1662,7 @@ async function saveCurrentTrack() {
       altitudMax: parsedData.altitudMax,
       altitudMin: parsedData.altitudMin,
       surfaceSummary: parsedData.surfaceSummary || currentAnalyzedTrack?.surfaceSummary || null,
+      plan: currentAnalyzedTrack?.plan,
       gpxContent: fileContent
     });
 
@@ -1666,7 +1673,7 @@ async function saveCurrentTrack() {
       return;
     }
 
-    await loadHistory();
+    saveResult.cloudSaved = await loadHistory();
 
     status.className = 'text-xs font-bold text-green-600 h-4';
     status.textContent = saveResult.overwritten
@@ -1809,7 +1816,9 @@ function openTrackComparison() {
       maxZoom: 19
     });
     osm.addTo(trackCompareMap);
-    L.control.layers({ '🗺️ Mapa': osm, '🛰️ Satélite': satellite }, null, { position: 'topright' }).addTo(trackCompareMap);
+    const compareLayers = { '🗺️ Mapa': osm, '🛰️ Satélite': satellite };
+    addVectorMap(osm, compareLayers, trackCompareMap, false);
+    L.control.layers(compareLayers, null, { position: 'topright' }).addTo(trackCompareMap);
   }
 
   trackCompareLayers.forEach(layer => trackCompareMap.removeLayer(layer));
@@ -2038,66 +2047,6 @@ function bindTrackActions(container, track, openOnContainerClick) {
       loadHistory();
     }
   });
-}
-
-function mergeTracks(localList, cloudList) {
-  const trackMap = new Map();
-  (localList || []).forEach(t => {
-    if (t?.id !== undefined && t?.id !== null) trackMap.set(String(t.id), t);
-  });
-  (cloudList || []).forEach(t => { 
-    if (t?.id !== undefined && t?.id !== null) {
-      const key = String(t.id);
-      const existing = trackMap.get(key);
-      const localTime = new Date(existing?.updatedAt || existing?.fecha || 0).getTime();
-      const cloudTime = new Date(t.updatedAt || t.fecha || 0).getTime();
-      const newest = !existing || cloudTime >= localTime
-        ? { ...(existing || {}), ...t }
-        : { ...t, ...existing };
-      trackMap.set(key, { ...newest, inCloud: true });
-    }
-  });
-
-  const merged = Array.from(trackMap.values());
-  merged.sort((a, b) => new Date(b.fecha || 0) - new Date(a.fecha || 0));
-  return merged;
-}
-
-async function loadHistory() {
-  // 1. Instantly render local tracks first (0 delay!)
-  let localTracks = [];
-  try {
-    localTracks = await getLocalTracks();
-    renderHistoryTable(localTracks);
-  } catch (err) {
-    console.warn('Error loading local tracks:', err);
-  }
-
-  // 2. Show syncing status badge
-  setCloudSyncState(cloudSession?.user ? 'syncing' : 'local');
-
-  // 3. Fetch cloud tracks in background and MERGE
-  try {
-    const cloudTracks = await getCloudTracks();
-    if (cloudTracks !== null) {
-      const mergedTracks = mergeTracks(localTracks, cloudTracks);
-
-      for (const t of mergedTracks) {
-        if (t && t.id) await saveTrackToLocalDB(t);
-      }
-
-      // Sync combined list to cloud
-      await syncTracksToCloud(mergedTracks);
-
-      renderHistoryTable(mergedTracks);
-
-      setCloudSyncState('synced');
-    } else {
-      setCloudSyncState('local');
-    }
-  } catch (err) {
-    setCloudSyncState(cloudSession?.user ? 'error' : 'local');
-  }
 }
 
 function ensureValidGPXContent(track) {

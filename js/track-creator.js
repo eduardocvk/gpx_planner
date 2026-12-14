@@ -71,10 +71,12 @@ function initCreator() {
 
   creator.fountainsLayer = L.layerGroup();
 
-  L.control.layers({
+  const layers = {
     '🗺️ Mapa': osmLayer,
     '🛰️ Satélite': satLayer
-  }, {
+  };
+  addVectorMap(osmLayer, layers);
+  L.control.layers(layers, {
     '🚰 Fuentes de agua potable': creator.fountainsLayer
   }, { position: 'topright' }).addTo(creator.map);
 
@@ -106,6 +108,7 @@ function initCreator() {
   setupCreatorEvents();
 
   creator.initialized = true;
+  setupWorkspace();
   renderWaypointList();
 
   setTimeout(() => {
@@ -119,7 +122,9 @@ function setupCreatorEvents() {
   const modeToggle = document.getElementById('creatorModeToggle');
   if (modeToggle) {
     modeToggle.addEventListener('change', () => {
+      if (creator.isRouting) { modeToggle.checked = creator.mode === 'road'; return; }
       creator.mode = modeToggle.checked ? 'road' : 'manual';
+      persistDraft();
       const profSelector = document.getElementById('profileSelector');
       if (profSelector) profSelector.style.display = creator.mode === 'road' ? 'inline-block' : 'none';
     });
@@ -129,9 +134,7 @@ function setupCreatorEvents() {
   const profileSelect = document.getElementById('creatorProfile');
   if (profileSelect) {
     profileSelect.addEventListener('change', () => {
-      creator.profile = profileSelect.value;
-      rebuildPolyline();
-      updateCreatorStats();
+      changeActivity(profileSelect.value);
     });
   }
 
@@ -165,7 +168,11 @@ function setupCreatorEvents() {
     if (e.key === 'Escape') closeCreatorHelp();
     const vistaCrear = document.getElementById('vistaCrear');
     if (vistaCrear && !vistaCrear.classList.contains('hidden')) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+      if (e.target.closest('input, textarea, select')) return;
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+        e.preventDefault();
+        travelHistory(redoPlans, creator.undoStack);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
         e.preventDefault();
         undoLastAction();
       }
@@ -235,6 +242,7 @@ async function performLocationSearch(query) {
 
   try {
     const data = await searchCreatorPlaces(query);
+    if (searchInput.value.trim() !== query) { spinner?.classList.add('hidden'); return; }
 
     if (spinner) spinner.classList.add('hidden');
 
@@ -327,7 +335,7 @@ function geolocateUser() {
 function escapeCreatorHtml(str) {
   const div = document.createElement('div');
   div.textContent = str;
-  return div.innerHTML;
+  return div.innerHTML.replaceAll('"', '&quot;');
 }
 
 
@@ -348,6 +356,7 @@ function ensureWaypointMeta() {
 }
 
 async function addWaypoint(latlng, options = {}) {
+  if (creator.isRouting) return;
   // Save snapshot for undo
   pushUndoState();
 
@@ -394,6 +403,7 @@ async function addWaypoint(latlng, options = {}) {
       showRoutingSpinner(false);
     }
   } else {
+    creator.isRouting = true;
     // Manual mode — straight line with interpolated terrain elevation lookup
     showRoutingSpinner(true);
     try {
@@ -405,6 +415,7 @@ async function addWaypoint(latlng, options = {}) {
       updateMidpoints();
       updateCreatorStats();
     } finally {
+      creator.isRouting = false;
       showRoutingSpinner(false);
     }
   }
@@ -454,6 +465,7 @@ function addWaypointMarker(latlng, index) {
   });
 
   marker.on('dragend', async () => {
+    if (creator.isRouting) { marker.setLatLng(creator.waypoints[index]); return; }
     pushUndoState();
     const newPos = marker.getLatLng();
     creator.waypoints[index] = newPos;
@@ -521,7 +533,7 @@ async function enrichElevations(points, forceRefresh = false) {
   }
 }
 
-async function fetchRoute(from, to) {
+async function fetchRoute(from, to, strict = false) {
   // Use POST request to /v2/directions/{profile}/geojson so ORS returns 3D coordinates [lon, lat, ele]
   const routingProfile = creator.profile === 'cycling-greenway' ? 'cycling-regular' : creator.profile;
   const url = `https://api.openrouteservice.org/v2/directions/${routingProfile}/geojson`;
@@ -546,6 +558,7 @@ async function fetchRoute(from, to) {
   if (!response) {
     console.warn('Routing service unavailable:', lastError);
     showCreatorNotice('Servicio de rutas no disponible. Se ha añadido un tramo recto provisional.', 'warning');
+    if (strict) throw new Error('Ruta no disponible');
     return enrichElevations(interpolateSegmentPoints(from, to, 0.05), true);
   }
 
@@ -553,6 +566,7 @@ async function fetchRoute(from, to) {
     const errData = await response.json().catch(() => ({}));
     console.warn('Routing service response:', response.status, errData);
     showCreatorNotice('No se pudo seguir la carretera. Se ha añadido un tramo recto provisional.', 'warning');
+    if (strict) throw new Error('Ruta no disponible');
     return enrichElevations(interpolateSegmentPoints(from, to, 0.05), true);
   }
 
@@ -560,6 +574,7 @@ async function fetchRoute(from, to) {
 
   if (!data.features || data.features.length === 0) {
     showCreatorNotice('No se encontró una vía entre esos puntos. Se ha añadido un tramo recto provisional.', 'warning');
+    if (strict) throw new Error('Ruta no disponible');
     return enrichElevations(interpolateSegmentPoints(from, to, 0.05), true);
   }
 
@@ -575,52 +590,32 @@ async function fetchRoute(from, to) {
   return points;
 }
 
-async function recalculateSegmentsAround(index) {
-  if (creator.mode === 'manual') {
-    // Manual: rebuild simple segments with interpolated elevation lookup
-    if (index > 0) {
-      const prev = creator.waypoints[index - 1];
-      const curr = creator.waypoints[index];
-      const ptsPrev = interpolateSegmentPoints(prev, curr, 0.05);
-      creator.routeSegments[index - 1] = await enrichElevations(ptsPrev);
-    }
-    if (index < creator.waypoints.length - 1) {
-      const curr = creator.waypoints[index];
-      const next = creator.waypoints[index + 1];
-      const ptsNext = interpolateSegmentPoints(curr, next, 0.05);
-      creator.routeSegments[index] = await enrichElevations(ptsNext);
-    }
-    rebuildPolyline();
-    updateMidpoints();
-    updateCreatorStats();
-    return;
-  }
+async function calculateLeg(a,b) {
+  return creator.mode === 'manual' ? enrichElevations(interpolateSegmentPoints(a,b,0.05)) : fetchRoute(a,b,true);
+}
 
-  // Road mode: re-route affected segments
+async function recalculateSegmentsAround(index) {
   creator.isRouting = true;
   showRoutingSpinner(true);
-
   try {
-    if (index > 0) {
-      const segment = await fetchRoute(creator.waypoints[index - 1], creator.waypoints[index]);
-      if (segment) creator.routeSegments[index - 1] = segment;
+    const next = creator.routeSegments.slice();
+    for (const i of [index-1,index]) {
+      if (i >= 0 && i < next.length) next[i] = await calculateLeg(creator.waypoints[i],creator.waypoints[i+1]);
     }
-    if (index < creator.waypoints.length - 1) {
-      const segment = await fetchRoute(creator.waypoints[index], creator.waypoints[index + 1]);
-      if (segment) creator.routeSegments[index] = segment;
-    }
+    creator.routeSegments = next;
     rebuildPolyline();
     updateMidpoints();
     updateCreatorStats();
-  } catch (err) {
-    console.error('Recalculate error:', err);
-    alert('Error recalculando ruta: ' + err.message);
+    return true;
+  } catch {
+    restorePlan(creator.undoStack.pop());
+    showCreatorNotice('No se pudo mover el punto. Se conserva el recorrido anterior.', 'warning');
+    return false;
   } finally {
     creator.isRouting = false;
     showRoutingSpinner(false);
   }
 }
-
 
 // =============================================
 // 4. POLYLINE & MIDPOINTS
@@ -636,10 +631,10 @@ function rebuildPolyline() {
   }
 
   creator.polyline = L.polyline(allPoints.map(p => [p[0], p[1]]), {
-    color: '#ef4444',
-    weight: 4,
-    opacity: 0.85
+    color: '#1768df', weight: 5, opacity: 0.92, bubblingMouseEvents: false
   }).addTo(creator.map);
+  creator.polyline.on('click contextmenu', e => routeMenu(e.latlng));
+  creator.polyline.on('mousedown', startLineDrag);
 }
 
 function getAllFlatPoints() {
@@ -666,29 +661,11 @@ function cleanElevations(rawPoints) {
   // Shallow copy points [lat, lon, ele]
   const points = rawPoints.map(p => [p[0], p[1], p[2] || 0]);
 
-  // Step 1: Interpolate 0 / near-zero corrupt elevation points using nearest valid neighbors
-  for (let i = 0; i < points.length; i++) {
-    if (points[i][2] <= 10) { // Near zero / corrupt elevation sample
-      let prevVal = 0;
-      for (let j = i - 1; j >= 0; j--) {
-        if (points[j][2] > 10) { prevVal = points[j][2]; break; }
-      }
-
-      let nextVal = 0;
-      for (let j = i + 1; j < points.length; j++) {
-        if (points[j][2] > 10) { nextVal = points[j][2]; break; }
-      }
-
-      if (prevVal > 0 && nextVal > 0) {
-        points[i][2] = Math.round((prevVal + nextVal) / 2);
-      } else if (prevVal > 0) {
-        points[i][2] = prevVal;
-      } else if (nextVal > 0) {
-        points[i][2] = nextVal;
-      }
-    }
+  // Sea level and below are valid. Only repair isolated missing spikes.
+  for (let i=1; i<points.length-1; i++) {
+    if (points[i][2] === 0 && Math.min(points[i-1][2],points[i+1][2]) > 25)
+      points[i][2] = (points[i-1][2]+points[i+1][2])/2;
   }
-
   if (points.length < 3) return points;
 
   const cumulativeDistance = [0];
@@ -702,7 +679,7 @@ function cleanElevations(rawPoints) {
   // detailed geometries and failed to remove broad DEM ravines below bridges.
   const filtered = points.map(point => [...point]);
   const isGreenway = creator.profile === 'cycling-greenway';
-  const halfWindowKm = isGreenway ? 0.8 : creator.profile === 'cycling-road' ? 0.7
+  const halfWindowKm = isGreenway ? 0.32 : creator.profile === 'cycling-road' ? 0.18
     : creator.profile === 'cycling-mountain' ? 0.3 : 0.25;
   const deviationThreshold = isGreenway ? 4 : creator.profile === 'cycling-road' ? 4 : 18;
   let windowStart = 0;
@@ -715,7 +692,7 @@ function cleanElevations(rawPoints) {
     const deviations = values.map(value => Math.abs(value - median)).sort((a, b) => a - b);
     const mad = deviations[Math.floor(deviations.length / 2)];
     const outlierLimit = isGreenway || creator.profile === 'cycling-road'
-      ? deviationThreshold
+      ? Math.max(deviationThreshold, mad * 3)
       : Math.max(deviationThreshold, mad * 3.5);
     if (Math.abs(points[i][2] - median) > outlierLimit) filtered[i][2] = median;
   }
@@ -754,92 +731,11 @@ function cleanElevations(rawPoints) {
     return [point[0], point[1], Math.round(weighted / weightTotal)];
   });
 
-  // Correct each travel direction independently. On an out-and-back track a
-  // single monotonic correction erases the ascent on the return leg. Detect a
-  // return near the starting point and split it at the farthest route point.
-  if (isGreenway && smoothed.length > 2) {
-    const totalDistance = cumulativeDistance[cumulativeDistance.length - 1];
-    const closingDistance = haversineDistanceCreator(
-      smoothed[0][0], smoothed[0][1], smoothed[smoothed.length - 1][0], smoothed[smoothed.length - 1][1]
-    );
-    const returnsNearStart = totalDistance >= 2 && closingDistance <= Math.max(0.35, totalDistance * 0.12);
-    if (returnsNearStart) {
-      let turnaroundIndex = 1;
-      let farthestDistance = 0;
-      for (let index = 1; index < smoothed.length - 1; index++) {
-        const distanceFromStart = haversineDistanceCreator(
-          smoothed[0][0], smoothed[0][1], smoothed[index][0], smoothed[index][1]
-        );
-        if (distanceFromStart > farthestDistance) {
-          farthestDistance = distanceFromStart;
-          turnaroundIndex = index;
-        }
-      }
-      if (turnaroundIndex > smoothed.length * 0.15 && turnaroundIndex < smoothed.length * 0.85) {
-        smoothed = correctGreenwayRange(smoothed, 0, turnaroundIndex);
-        smoothed = correctGreenwayRange(smoothed, turnaroundIndex, smoothed.length - 1);
-      } else {
-        smoothed = correctGreenwayRange(smoothed, 0, smoothed.length - 1);
-      }
-    } else {
-      smoothed = correctGreenwayRange(smoothed, 0, smoothed.length - 1);
-    }
-  }
-
+  // Preserve sustained changes of gradient, including on the way back.
   return smoothed;
 }
 
-function correctGreenwayRange(points, startIndex, endIndex) {
-  const length = endIndex - startIndex + 1;
-  if (length < 3) return points;
-  const range = points.slice(startIndex, endIndex + 1);
-  const edgeCount = Math.max(1, Math.min(10, Math.floor(length * 0.08)));
-  const startMean = range.slice(0, edgeCount).reduce((sum, point) => sum + point[2], 0) / edgeCount;
-  const endMean = range.slice(-edgeCount).reduce((sum, point) => sum + point[2], 0) / edgeCount;
-  if (Math.abs(endMean - startMean) < 3) return points;
-
-  const original = range.map(point => point[2]);
-  const trend = isotonicElevation(original, endMean > startMean);
-  const corrected = range.map((point, offset) => {
-    // Keep up to four metres of local character around the corrected railway
-    // trend. Larger deviations are normally tunnel/viaduct DEM artefacts.
-    const localVariation = Math.max(-4, Math.min(4, original[offset] - trend[offset]));
-    return [point[0], point[1], Math.round(trend[offset] + localVariation)];
-  });
-  const result = points.map(point => [...point]);
-  corrected.forEach((point, offset) => { result[startIndex + offset] = point; });
-  return result;
-}
-
-function isotonicElevation(values, increasing) {
-  const signedValues = increasing ? values : values.map(value => -value);
-  const blocks = [];
-  signedValues.forEach((value, index) => {
-    blocks.push({ start: index, end: index, sum: value, count: 1 });
-    while (blocks.length > 1) {
-      const right = blocks[blocks.length - 1];
-      const left = blocks[blocks.length - 2];
-      if (left.sum / left.count <= right.sum / right.count) break;
-      blocks.pop();
-      blocks.pop();
-      blocks.push({
-        start: left.start,
-        end: right.end,
-        sum: left.sum + right.sum,
-        count: left.count + right.count
-      });
-    }
-  });
-  const result = new Array(values.length);
-  blocks.forEach(block => {
-    const mean = block.sum / block.count;
-    for (let index = block.start; index <= block.end; index++) result[index] = increasing ? mean : -mean;
-  });
-  return result;
-}
-
 let kilometerMarkers = [];
-
 function updateKilometerMarkers(flatPoints, totalDist) {
   kilometerMarkers.forEach(m => creator.map.removeLayer(m));
   kilometerMarkers = [];
@@ -892,8 +788,8 @@ function updateMidpoints() {
   for (let i = 0; i < creator.waypoints.length - 1; i++) {
     const a = creator.waypoints[i];
     const b = creator.waypoints[i + 1];
-    const midLat = (a.lat + b.lat) / 2;
-    const midLng = (a.lng + b.lng) / 2;
+    const leg = creator.routeSegments[i];
+    const [midLat,midLng] = leg.length > 2 ? leg[Math.floor(leg.length/2)] : [(a.lat+b.lat)/2,(a.lng+b.lng)/2];
 
     const ghostIcon = L.divIcon({
       html: '<div class="ghost-marker"></div>',
@@ -910,7 +806,6 @@ function updateMidpoints() {
 
     const segIndex = i; // Capture for closure
     midMarker.on('dragend', async () => {
-      pushUndoState();
       const newPos = midMarker.getLatLng();
       insertWaypointAt(segIndex + 1, newPos);
     });
@@ -920,42 +815,27 @@ function updateMidpoints() {
 }
 
 async function insertWaypointAt(index, latlng) {
-  creator.waypoints.splice(index, 0, latlng);
-  creator.waypointMeta.splice(index, 0, createWaypointMeta('Punto añadido sobre la ruta'));
-
-  if (creator.mode === 'road' && creator.apiKey) {
-    creator.isRouting = true;
-    showRoutingSpinner(true);
-    try {
-      // Remove old segment and replace with two new routed segments
-      const segBefore = await fetchRoute(creator.waypoints[index - 1], latlng);
-      const segAfter = await fetchRoute(latlng, creator.waypoints[index + 1]);
-      creator.routeSegments.splice(index - 1, 1, segBefore, segAfter);
-    } catch (err) {
-      console.error('Insert routing error:', err);
-      alert('Error calculando ruta para el punto insertado: ' + err.message);
-      // Rollback
-      creator.waypoints.splice(index, 1);
-      creator.waypointMeta.splice(index, 1);
-      creator.isRouting = false;
-      showRoutingSpinner(false);
-      return;
-    }
+  if (creator.isRouting) return;
+  creator.isRouting = true;
+  showRoutingSpinner(true);
+  try {
+    const legs = [];
+    if (index) legs.push(await calculateLeg(creator.waypoints[index-1], latlng));
+    legs.push(await calculateLeg(latlng, creator.waypoints[index]));
+    pushUndoState();
+    creator.waypoints.splice(index,0,latlng);
+    creator.waypointMeta.splice(index,0,createWaypointMeta('Punto en el mapa'));
+    creator.routeSegments.splice(Math.max(0,index-1),index ? 1 : 0,...legs);
+    rebuildAllMarkers();
+    rebuildPolyline();
+    updateCreatorStats();
+  } catch {
+    showCreatorNotice('No se pudo insertar la parada. Prueba en otra vía.', 'warning');
+  } finally {
+    updateMidpoints();
     creator.isRouting = false;
     showRoutingSpinner(false);
-  } else {
-    // Manual: replace segment with two straight lines
-    const prev = creator.waypoints[index - 1];
-    const next = creator.waypoints[index + 1];
-    const segBefore = [[prev.lat, prev.lng, 0], [latlng.lat, latlng.lng, 0]];
-    const segAfter = [[latlng.lat, latlng.lng, 0], [next.lat, next.lng, 0]];
-    creator.routeSegments.splice(index - 1, 1, segBefore, segAfter);
   }
-
-  rebuildAllMarkers();
-  rebuildPolyline();
-  updateMidpoints();
-  updateCreatorStats();
 }
 
 function setDeletePointMode(active) {
@@ -999,7 +879,7 @@ async function deleteWaypointAt(index) {
       const next = creator.waypoints[index];
       let replacement;
       if (creator.mode === 'road') {
-        replacement = await fetchRoute(previous, next);
+        replacement = await fetchRoute(previous, next,true);
       } else {
         replacement = await enrichElevations(interpolateSegmentPoints(previous, next, 0.05));
       }
@@ -1014,13 +894,7 @@ async function deleteWaypointAt(index) {
   } catch (err) {
     console.error('Delete waypoint error:', err);
     creator.undoStack.pop();
-    creator.waypoints = previousState.waypoints;
-    creator.waypointMeta = previousState.waypointMeta;
-    creator.routeSegments = previousState.routeSegments;
-    rebuildAllMarkers();
-    rebuildPolyline();
-    updateMidpoints();
-    updateCreatorStats();
+    restorePlan(previousState);
     alert('No se pudo recalcular la ruta al eliminar el punto: ' + err.message);
   } finally {
     creator.isRouting = false;
@@ -1058,37 +932,22 @@ function reverseCreatedTrack() {
 // =============================================
 
 function pushUndoState() {
-  creator.undoStack.push({
-    waypoints: creator.waypoints.map(wp => L.latLng(wp.lat, wp.lng)),
-    waypointMeta: creator.waypointMeta.map(meta => ({ ...meta })),
-    routeSegments: creator.routeSegments.map(seg => seg.map(p => [...p]))
-  });
-
+  redoPlans.length = 0;
+  creator.undoStack.push(capturePlan());
   // Limit undo stack
   if (creator.undoStack.length > 50) creator.undoStack.shift();
 }
 
 function undoLastAction() {
-  if (creator.undoStack.length === 0) return;
-
-  const state = creator.undoStack.pop();
-  creator.waypoints = state.waypoints;
-  creator.waypointMeta = state.waypointMeta || state.waypoints.map(() => createWaypointMeta());
-  creator.routeSegments = state.routeSegments;
-
-  // Rebuild everything
-  rebuildAllMarkers();
-  rebuildPolyline();
-  updateMidpoints();
-  updateCreatorStats();
+  travelHistory(creator.undoStack,redoPlans);
 }
-
 
 // =============================================
 // 6. RETURN TO START
 // =============================================
 
 async function returnToStart() {
+  if (creator.isRouting) return;
   if (creator.waypoints.length < 2) {
     alert('Necesitas al menos 2 puntos para crear el regreso.');
     return;
@@ -1146,6 +1005,7 @@ async function returnToStart() {
 // =============================================
 
 function clearCreatedTrack() {
+  if (creator.isRouting) return;
   if (creator.waypoints.length === 0) return;
   if (!confirm('¿Borrar el track actual?')) return;
 
@@ -1176,6 +1036,7 @@ function clearCreatedTrack() {
 }
 
 async function saveCreatedTrack() {
+  if (creator.isRouting) return;
   if (creator.waypoints.length < 2) return;
 
   const nameInput = document.getElementById('creatorTrackName');
@@ -1196,7 +1057,9 @@ async function saveCreatedTrack() {
     // Parse the generated GPX to get stats (reuse global parseGPX)
     const parsed = parseGPX(gpxContent);
 
+    const savedRevision = draftRevision;
     const trackData = {
+      plan: capturePlan(),
       fecha: new Date().toISOString(),
       nombre: parsed.nombre,
       distancia: parsed.distancia,
@@ -1224,15 +1087,20 @@ async function saveCreatedTrack() {
       return;
     }
 
+    if (savedRevision === draftRevision) {
+      creator.editingTrackId = saveResult.id;
+      persistDraft(true);
+    }
     if (typeof loadHistory === 'function') {
-      await loadHistory();
+      saveResult.pending = Boolean(ownerId()) && !await loadHistory();
+      if (!ownerId()) await loadHistory();
     }
 
     if (statusEl) {
       statusEl.className = 'text-xs font-bold text-green-600';
-      statusEl.textContent = saveResult.overwritten
+      statusEl.textContent = saveResult.pending ? 'Guardado local · pendiente de sincronizar' : saveResult.overwritten
         ? '✓ Track sobrescrito'
-        : creator.editingTrackId ? '✓ Track actualizado' : '✓ Guardado en Mis Tracks';
+        : trackData.plan.editingTrackId ? '✓ Track actualizado' : '✓ Guardado en Mis Tracks';
       setTimeout(() => { statusEl.textContent = ''; }, 3000);
     }
     btn.disabled = false;
@@ -1264,6 +1132,9 @@ function editTrackInCreator(track, options = {}) {
       initCreator();
     }
 
+    if (creator.isRouting) return;
+    if (creator.waypoints.length && !confirm('¿Sustituir la ruta del editor por esta?')) return;
+    redoPlans.length = 0;
     // Reset creator state for editing
     creator.waypoints = [];
     creator.waypointMeta = [];
@@ -1274,6 +1145,12 @@ function editTrackInCreator(track, options = {}) {
     creator.deleteMode = false;
     document.getElementById('btnDeletePoint')?.classList.remove('is-active');
 
+    if (validPlan(track.plan)) {
+      restorePlan({...track.plan, editingTrackId:creator.editingTrackId, name:asCopy ? track.nombre+' - Variante' : track.nombre});
+      switchToTab('crear');
+      setTimeout(fitCreatorRoute,220);
+      return;
+    }
     const points = parsed.puntos;
 
     // Preserve original indexes. Coordinate lookups are ambiguous when a route
@@ -1335,12 +1212,16 @@ function duplicateTrackInCreator(track) {
 }
 
 function fitCreatorRoute() {
-  if (!creator.map || !creator.polyline) return;
+  if (!creator.map) return;
+  if (!creator.polyline) {
+    if (creator.waypoints.length === 1) creator.map.setView(creator.waypoints[0],14);
+    return;
+  }
   const bounds = creator.polyline.getBounds();
   if (!bounds?.isValid()) return;
   creator.map.invalidateSize();
   creator.map.fitBounds(bounds, {
-    padding: window.innerWidth < 640 ? [28, 28] : [52, 52],
+    ...plannerPadding(),
     maxZoom: 16,
     animate: false
   });
@@ -1357,16 +1238,19 @@ function closeCreatorHelp() {
 }
 
 function analyzeCreatedTrack() {
+  if (creator.isRouting) return;
   if (creator.waypoints.length < 2) return;
   const name = (document.getElementById('creatorTrackName')?.value || '').trim() || 'Ruta sin guardar';
   const gpxContent = generateCreatorGPX(name);
   if (gpxContent && typeof processAndDisplay === 'function') {
-    processAndDisplay(gpxContent, `${name}.gpx`, { nombre: name, gpxContent, surfaceSummary: creator.surfaceSummary });
+    processAndDisplay(gpxContent, `${name}.gpx`, { nombre: name, gpxContent, plan:capturePlan(), surfaceSummary: creator.surfaceSummary });
   }
 }
 
 function scheduleCreatorSurfaceAnalysis(rawPoints) {
   clearTimeout(creatorSurfaceTimer);
+  const requestId = ++creatorSurfaceRequestId;
+  creator.surfaceSummary = null;
   const section = document.getElementById('creatorSurfaceSection');
   if (!rawPoints || rawPoints.length < 2) {
     section?.classList.add('hidden');
@@ -1376,7 +1260,7 @@ function scheduleCreatorSurfaceAnalysis(rawPoints) {
 
   const snapshot = rawPoints.map(point => [...point]);
   creatorSurfaceTimer = setTimeout(async () => {
-    const requestId = ++creatorSurfaceRequestId;
+
     let distance = 0;
     const points = snapshot.map((point, index) => {
       if (index > 0) {
@@ -1600,6 +1484,7 @@ function renderWaypointList() {
     let requestToken = 0;
     input.addEventListener('input', () => {
       clearTimeout(timer);
+      requestToken++;
       const query = input.value.trim();
       if (query.length < 3) {
         results.classList.add('hidden');
@@ -1627,9 +1512,13 @@ function renderWaypointList() {
         }
       }, 350);
     });
-    input.addEventListener('change', () => {
-      const value = input.value.trim();
-      if (value) creator.waypointMeta[index].label = value;
+    row.addEventListener('focusout', event => {
+      if (!row.contains(event.relatedTarget)) {
+        clearTimeout(timer);
+        requestToken++;
+        input.value = meta.label;
+        results.classList.add('hidden');
+      }
     });
     input.addEventListener('keydown', event => {
       if (event.key === 'Escape') results.classList.add('hidden');
@@ -1655,18 +1544,20 @@ async function replaceCreatorWaypoint(index, place) {
   creator.waypoints[index] = L.latLng(place.lat, place.lon);
   creator.waypointMeta[index].label = place.label;
   rebuildAllMarkers();
-  if (creator.waypoints.length > 1) await recalculateSegmentsAround(index);
-  else updateCreatorStats();
+  if (creator.waypoints.length > 1) {
+    if (!await recalculateSegmentsAround(index)) return;
+  } else updateCreatorStats();
   creator.map?.flyTo([place.lat, place.lon], 14, { duration: 0.8 });
 }
 
-async function rebuildCreatorRouteSegments() {
+async function rebuildCreatorRouteSegments(previous) {
   const segments = [];
   for (let index = 1; index < creator.waypoints.length; index++) {
     const from = creator.waypoints[index - 1];
     const to = creator.waypoints[index];
-    if (creator.mode === 'road') segments.push(await fetchRoute(from, to));
-    else segments.push(await enrichElevations(interpolateSegmentPoints(from, to, 0.05)));
+    const old = previous?.waypointMeta.findIndex((m,i) =>
+      m.id === creator.waypointMeta[index-1].id && previous.waypointMeta[i+1]?.id === creator.waypointMeta[index].id);
+    segments.push(old >= 0 ? previous.routeSegments[old] : await calculateLeg(from,to));
   }
   creator.routeSegments = segments;
 }
@@ -1686,20 +1577,14 @@ async function reorderCreatorWaypoints(fromIndex, toIndex) {
   showRoutingSpinner(true);
   renderWaypointList();
   try {
-    await rebuildCreatorRouteSegments();
+    await rebuildCreatorRouteSegments(previousState);
     rebuildAllMarkers();
     rebuildPolyline();
     updateMidpoints();
     updateCreatorStats();
   } catch (error) {
     creator.undoStack.pop();
-    creator.waypoints = previousState.waypoints;
-    creator.waypointMeta = previousState.waypointMeta;
-    creator.routeSegments = previousState.routeSegments;
-    rebuildAllMarkers();
-    rebuildPolyline();
-    updateMidpoints();
-    updateCreatorStats();
+    restorePlan(previousState);
     showCreatorNotice('No se pudo recalcular el nuevo orden.', 'warning');
   } finally {
     creator.isRouting = false;
@@ -1715,6 +1600,8 @@ async function reorderCreatorWaypoints(fromIndex, toIndex) {
 function updateCreatorStats() {
   const allPoints = getAllFlatPoints();
   renderWaypointList();
+  persistDraft();
+  ui('btnRedo').disabled = !redoPlans.length;
   let dist = 0;
   let gain = 0;
 
@@ -1763,6 +1650,8 @@ function updateCreatorStats() {
 }
 
 function renderCreatorChart(allPoints) {
+  creator.hoverPoint?.remove();
+  creator.hoverPoint = null;
   const noDataMsg = document.getElementById('noDataMessageCrear');
 
   if (!creator.chart) return;
@@ -1792,6 +1681,10 @@ function renderCreatorChart(allPoints) {
       borderColor: '#e2e8f0',
       textStyle: { fontSize: 12, fontFamily: 'Inter' },
       formatter: (params) => {
+        const p = allPoints[params[0]?.dataIndex];
+        if (!p) return '';
+        creator.hoverPoint ||= L.circleMarker(p.slice(0,2), {radius:6,color:'white',fillColor:'#146b47',fillOpacity:1,interactive:false});
+        creator.hoverPoint.setLatLng(p.slice(0,2)).addTo(creator.map);
         const d = params[0].value[0];
         const ele = params[0].value[1];
         return `<b>Dist.:</b> ${d.toFixed(2)} km<br><b>Alt.:</b> ${ele} m`;
@@ -1884,6 +1777,7 @@ function escapeXml(str) {
 // =============================================
 
 function downloadCreatedTrack() {
+  if (creator.isRouting) return;
   if (creator.waypoints.length < 2) return;
 
   const nameInput = document.getElementById('creatorTrackName');
@@ -1902,6 +1796,7 @@ function downloadCreatedTrack() {
 // =============================================
 
 function showRoutingSpinner(show) {
+  ui('planPanel').inert = show;
   const spinner = document.getElementById('routingSpinner');
   if (spinner) {
     spinner.classList.toggle('hidden', !show);
@@ -1917,4 +1812,232 @@ function showCreatorNotice(message, type = 'info') {
   showCreatorNotice.timer = setTimeout(() => {
     if (status.textContent === message) status.textContent = '';
   }, 5500);
+}
+
+
+// Editable plans keep raw segments, including manual sections and unsmoothed elevations.
+const redoPlans = [];
+const ui = id => document.getElementById(id);
+function capturePlan() {
+  const {waypoints, waypointMeta, routeSegments, mode, profile, editingTrackId} = creator;
+  return {version:1, mode, profile, editingTrackId, name:ui('creatorTrackName').value,
+    waypoints:waypoints.map(p => [p.lat,p.lng]), waypointMeta:waypointMeta.map(m => ({...m})),
+    routeSegments:routeSegments.slice()};
+}
+
+function validPlan(p) {
+  return p?.version === 1 && Array.isArray(p.waypoints) &&
+    p.waypoints.every(w => Array.isArray(w) && w.length === 2 && w.every(Number.isFinite)) &&
+    p.waypointMeta?.length === p.waypoints.length &&
+    p.waypointMeta.every(m => typeof m?.label === 'string') &&
+    p.routeSegments?.length === Math.max(0,p.waypoints.length-1) &&
+    p.routeSegments.every(seg => Array.isArray(seg) && seg.length >= 2 &&
+      seg.every(x => Number.isFinite(x?.[0]) && Number.isFinite(x?.[1]))) &&
+    ['road','manual'].includes(p.mode) && Array.from(ui('creatorProfile').options).some(o => o.value === p.profile);
+}
+
+function restorePlan(plan) {
+  creator.waypoints = plan.waypoints.map(w => L.latLng(w));
+  creator.waypointMeta = plan.waypointMeta.map(m => ({...m}));
+  creator.routeSegments = plan.routeSegments.slice();
+  creator.mode = plan.mode;
+  creator.profile = plan.profile;
+  creator.editingTrackId = plan.editingTrackId;
+  ui('creatorTrackName').value = plan.name;
+  ui('creatorModeToggle').checked = plan.mode === 'road';
+  ui('profileSelector').style.display = plan.mode === 'road' ? 'block' : 'none';
+  ui('creatorProfile').value = plan.profile;
+  rebuildAllMarkers();
+  rebuildPolyline();
+  updateMidpoints();
+  updateCreatorStats();
+}
+
+const draftDB = () => draftDB.connection ||= openDatabase('gpx-planner-drafts');
+let draftQueue = Promise.resolve();
+let draftRevision = 0;
+const draftKey = () => ownerId() || 'local';
+function persistDraft(clear = false) {
+  const plan = capturePlan();
+  if (!validPlan(plan)) return;
+  const id = draftKey();
+  const revision = ++draftRevision;
+  draftQueue = draftQueue.then(async () => {
+    if (revision !== draftRevision) return;
+    const db = await draftDB();
+    await writeRows(db, clear || !plan.waypoints.length ? [] : [{id,plan}], [id]);
+  }).catch(() => showCreatorNotice('No hay espacio para el borrador. Descarga el GPX.', 'warning'));
+}
+async function recoverDraft() {
+  const revision = draftRevision;
+  const drafts = await readRows(await draftDB());
+  const draft = drafts.find(d => d.id === draftKey());
+  if (revision !== draftRevision || creator.waypoints.length || !validPlan(draft?.plan)) return;
+  restorePlan(draft.plan);
+  fitCreatorRoute();
+  showCreatorNotice('Borrador recuperado en este dispositivo');
+}
+
+function travelHistory(from, to) {
+  if (creator.isRouting || !from.length) return;
+  to.push(capturePlan());
+  restorePlan(from.pop());
+}
+
+async function changeActivity(profile) {
+  if (creator.isRouting) { ui('creatorProfile').value = creator.profile; return; }
+  if (profile === creator.profile) return;
+  if (!creator.routeSegments.length || creator.mode === 'manual') {
+    creator.profile = profile;
+    updateCreatorStats();
+    return;
+  }
+  if (!confirm('¿Recalcular toda la ruta con esta actividad? También se sustituirán los tramos manuales. Puedes deshacerlo.')) {
+    ui('creatorProfile').value = creator.profile;
+    return;
+  }
+  pushUndoState();
+  creator.profile = profile;
+  creator.isRouting = true;
+  showRoutingSpinner(true);
+  try {
+    await rebuildCreatorRouteSegments();
+    rebuildPolyline();
+    updateMidpoints();
+    updateCreatorStats();
+    fitCreatorRoute();
+  } catch {
+    restorePlan(creator.undoStack.pop());
+    showCreatorNotice('No se pudo recalcular. Se conserva el recorrido anterior.', 'warning');
+  } finally {
+    creator.isRouting = false;
+    showRoutingSpinner(false);
+  }
+}
+
+function nearestLeg(point) {
+  let best = Infinity, leg = 0;
+  const project = p => creator.map.latLngToLayerPoint(p);
+  const target = project(point);
+  creator.routeSegments.forEach((segment,i) => {
+    let a = project(segment[0]);
+    for (const p of segment.slice(1)) {
+      const b = project(p);
+      const distance = L.LineUtil.pointToSegmentDistance(target,a,b);
+      if (distance < best) { leg = i; best = distance; }
+      a = b;
+    }
+  });
+  return leg + 1;
+}
+
+function routeMenu(point) {
+  if (creator.isRouting || creator.deleteMode) return;
+  const menu = document.createElement('div');
+  menu.className = 'route-menu';
+  const action = (label, run) => {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.onclick = () => {
+      creator.map.closePopup();
+      if (!creator.isRouting) run();
+    };
+    menu.append(button);
+  };
+  if (creator.routeSegments.length) action('Insertar en el tramo más cercano', () => insertWaypointAt(nearestLeg(point),point));
+  if (creator.waypoints.length) action('Empezar aquí', () => insertWaypointAt(0,point));
+  action(creator.waypoints.length ? 'Terminar aquí' : 'Empezar aquí', () => addWaypoint(point));
+  L.popup({autoPanPaddingTopLeft:plannerPadding().paddingTopLeft}).setLatLng(point).setContent(menu).openOn(creator.map);
+}
+
+function plannerPadding() {
+  const desktop = matchMedia('(min-width:901px)').matches;
+  const panel = ui('vistaCrear').classList.contains('panel-closed') ? 0 : 390;
+  const profile = ui('profileDock').offsetHeight;
+  return {paddingTopLeft:[desktop ? panel+45 : 32,75],paddingBottomRight:[45,profile+38]};
+}
+
+function setupWorkspace() {
+  const view = ui('vistaCrear');
+  ui('chartCrear').addEventListener('pointerleave', () => creator.hoverPoint?.remove());
+  const toggle = (id, cls, inverted) => {
+    ui(id).onclick = () => {
+      const active = view.classList.toggle(cls);
+      ui(id).setAttribute('aria-expanded', String(inverted ? !active : active));
+      creator.hoverPoint?.remove();
+      creator.chart?.resize();
+      creator.map.invalidateSize();
+      if (creator.polyline) fitCreatorRoute();
+    };
+  };
+  toggle('togglePlan','panel-closed',true);
+  toggle('toggleProfile','profile-open',false);
+  ui('btnRedo').onclick = () => travelHistory(redoPlans,creator.undoStack);
+  ui('creatorTrackName').addEventListener('input', () => persistDraft());
+  creator.map.on('contextmenu', event => routeMenu(event.latlng));
+  recoverDraft().catch(() => showCreatorNotice('Borrador local no disponible','warning'));
+}
+
+function addVectorMap(osm, layers, target = creator.map, activate = true) {
+  if (!L.maplibreGL || !window.maplibregl) return;
+  const probe = document.createElement('canvas').getContext('webgl2');
+  if (!probe) return;
+  probe.getExtension('WEBGL_lose_context')?.loseContext();
+  const vector = L.maplibreGL({
+    style:'https://tiles.openfreemap.org/styles/liberty', interactive:false,
+    attribution:'<a href="https://openfreemap.org/">OpenFreeMap</a> © <a href="https://openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  });
+  layers['Vectorial · OpenFreeMap'] = vector;
+  vector.on('add', () => {
+    const gl = vector.getMaplibreMap();
+    const fallback = () => {
+      if (target.hasLayer(vector) && vector.getMaplibreMap() === gl) {
+        target.removeLayer(vector);
+        osm.addTo(target);
+        if (target === creator.map) showCreatorNotice('Mapa vectorial no disponible. Usando OpenStreetMap.');
+      }
+    };
+    const timeout = setTimeout(fallback, 12000);
+    gl.once('load', () => clearTimeout(timeout));
+    gl.once('remove', () => clearTimeout(timeout));
+    gl.on('error', event => {
+      if (!event.sourceId && !gl.isStyleLoaded()) fallback();
+    });
+  });
+  if (!activate) return;
+  try {
+    vector.addTo(target);
+    target.removeLayer(osm);
+  } catch {
+    if (target.hasLayer(vector)) target.removeLayer(vector);
+    osm.addTo(target);
+  }
+}
+
+function startLineDrag(event) {
+  if (creator.isRouting || creator.deleteMode || event.originalEvent.button !== 0) return;
+  const map = creator.map;
+  const index = nearestLeg(event.latlng);
+  const a = creator.waypoints[index-1], b = creator.waypoints[index];
+  if (!a || !b) return;
+  map.dragging.disable();
+  let preview;
+  function move(e) {
+    const p = map.mouseEventToLatLng(e);
+    if (!preview && map.latLngToContainerPoint(p).distanceTo(event.containerPoint) < 6) return;
+    if (!preview) preview = L.polyline([], {interactive:false,color:'#146b47',dashArray:'6 6'}).addTo(map);
+    preview.setLatLngs([a,p,b]);
+  }
+  function finish(e) {
+    document.removeEventListener('mousemove',move);
+    document.removeEventListener('mouseup',finish);
+    window.removeEventListener('blur',finish);
+    map.dragging.enable();
+    if (!preview) return;
+    map.removeLayer(preview);
+    if (e.type === 'mouseup' && map.getContainer().contains(e.target)) insertWaypointAt(index,map.mouseEventToLatLng(e));
+  }
+  document.addEventListener('mousemove',move);
+  document.addEventListener('mouseup',finish);
+  window.addEventListener('blur',finish);
 }

@@ -1,0 +1,106 @@
+// Run with Playwright available on NODE_PATH. All storage is isolated.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const server = http.createServer((req,res)=>{
+  let file = new URL(req.url,'http://localhost').pathname.slice(1) || 'index.html';
+  if (!/^(sw.js|index.html|css\/style.css|js\/[\w-]+\.js|manifest.json|icons\/[\w.-]+)$/.test(file)) return res.writeHead(404).end();
+  res.setHeader('content-type',file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'application/json');
+  fs.createReadStream(file).pipe(res);
+});
+server.listen(0,'127.0.0.1',async ()=>{
+  let browser;
+  try {
+    browser = await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+    const p = await browser.newPage({serviceWorkers:'block',viewport:{width:1280,height:800}});
+    await p.addInitScript(()=>Object.defineProperty(navigator.serviceWorker,'register',{value:async()=>({scope:'test'})}));
+    const errors=[];
+    p.on('console',m=>{ if(/Save error|TypeError|WebGL/.test(m.text()))console.log(m.text().slice(0,120)) });
+    p.on('pageerror', e=>{errors.push(e.message); console.log(e.message)});
+    p.on('requestfailed',r=>{if(r.resourceType()==='script') console.log('script failed',r.url().split('?')[0],r.failure())});
+    p.setDefaultTimeout(7500);
+    p.on('dialog', d=>d.accept());
+    await p.route('**/v2/directions/**',r=>{
+      const [a,b]=r.request().postDataJSON().coordinates;
+      r.fulfill({json:{features:[{geometry:{coordinates:[[...a,150],[...b,200]]}}]}});
+    });
+    await p.route('**/interpreter*',r=>r.fulfill({json:{elements:[]}}));
+    const create=async()=>{
+      await p.click('#tabCrear');
+      await p.waitForSelector('#mapCrear .leaflet-control-zoom');
+    };
+    const url='http://127.0.0.1:'+server.address().port;
+    await p.goto(url+'/manifest.json');
+    await p.evaluate(()=>new Promise((resolve,reject)=>{
+      const req=indexedDB.open('gpx-tracker-db',1);
+      req.onupgradeneeded=()=>req.result.createObjectStore('tracks',{keyPath:'id'});
+      req.onsuccess=()=>{
+        const tx=req.result.transaction('tracks','readwrite');
+        tx.objectStore('tracks').put({id:42,nombre:'Anterior',fecha:'2026-01-01',distancia:1,desnivelPositivo:0,gpxContent:'<gpx/>'});
+        tx.oncomplete=()=>resolve(true);
+        tx.onerror=()=>reject(tx.error);
+      };
+    }));
+    await p.goto(url,{waitUntil:'domcontentloaded',timeout:40000});
+    await p.waitForSelector('#tablaHistorial .btn-edit');
+    assert.match(await p.innerText('#tablaHistorial'),/Anterior/);
+    await create();
+    await p.fill('#creatorTrackName','Prueba');
+    await p.mouse.click(650,350);
+    await p.mouse.click(960,490);
+    await p.waitForFunction(()=>document.querySelector('#creatorPoints').textContent==='2');
+    const path = p.locator('#mapCrear .leaflet-overlay-pane path.leaflet-interactive').first();
+    const [x,y] = await path.evaluate(el=>{
+      const point = el.getPointAtLength(el.getTotalLength()*0.32).matrixTransform(el.getScreenCTM());
+      return [point.x,point.y];
+    });
+    await p.mouse.move(x,y);
+    await p.mouse.down();
+    await p.mouse.move(x+18,y-65,{steps:6});
+    await p.mouse.up();
+    await p.waitForFunction(()=>document.querySelector('#creatorPoints').textContent==='3');
+    await p.click('#btnUndo');
+    await p.click('#toggleProfile');
+    await p.click('#togglePlan');
+    await p.click('#btnUndo');
+    await p.click('#btnRedo');
+    await p.click('#togglePlan');
+    await p.waitForSelector('#mapCrear canvas');
+    await p.waitForFunction(()=>creator.map.hasLayer(creator.polyline) && Array.from(Object.values(creator.map._layers)).some(l=>l.getMaplibreMap?.()?.isStyleLoaded()),null,{timeout:15000});
+    console.log(await p.evaluate(()=>[document.querySelector('#creatorPoints').innerText,document.querySelector('#mapCrear canvas')?.width, document.querySelector('#chartCrear canvas')?.width,document.querySelector('#mapCrear .leaflet-control-layers').innerText]));
+    await p.reload({waitUntil:'domcontentloaded',timeout:40000});
+    await create();
+    await p.waitForFunction(()=>document.querySelector('#creatorPoints').textContent==='2');
+    assert.equal(await p.inputValue('#creatorTrackName'),'Prueba');
+    await p.selectOption('#creatorProfile','cycling-mountain');
+    await p.waitForSelector('#routingSpinner',{state:'hidden'});
+    await p.click('#btnSaveCreated');
+    await p.waitForFunction(()=>document.querySelector('#creatorSaveStatus').innerText.includes('Guardado'));
+    await p.click('#tabHistorial');
+    await p.locator('.btn-edit:visible').first().click();
+    await p.waitForSelector('#mapCrear');
+    assert.equal(await p.inputValue('#creatorProfile'),'cycling-mountain');
+    for (const width of [1280,920,390,320]) {
+      await p.setViewportSize({width,height:800});
+      await p.click('#toggleProfile');
+      console.log(width,await p.evaluate(()=>['#profileDock','#togglePlan','.creator-actions','#mapCrear .leaflet-control-layers','#mapCrear'].map(s=>{
+        const el=document.querySelector(s),{x,y,width,height}=el.getBoundingClientRect();
+        return [x,y,width,height,el.contains(document.elementFromPoint(x+width/2,y+height/2))];
+      })));
+      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await p.click('#btnAnalyzeCreated');
+    await p.waitForSelector('#vistaAnalizar');
+    const fallback = await browser.newPage({serviceWorkers:'block'});
+    await fallback.addInitScript(()=>HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext,{
+      apply(fn,canvas,args){return args[0]==='webgl2'?null:Reflect.apply(fn,canvas,args)}
+    }));
+    await fallback.goto(p.url(),{waitUntil:'domcontentloaded'});
+    await fallback.click('#tabCrear');
+    await fallback.waitForSelector('#mapCrear .leaflet-tile');
+    assert.equal(await fallback.locator('#mapCrear canvas').count(),0);
+    assert.deepEqual(errors,[]);
+  } catch(e) {console.error(e);process.exitCode=1}
+  finally {await browser?.close();server.close()}
+});

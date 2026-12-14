@@ -3,19 +3,19 @@
 // Cache-first for app shell, network-first for map tiles
 // =============================================
 
-const CACHE_NAME = 'gpx-planner-v37';
-const TILES_CACHE = 'gpx-tracker-tiles-v1';
-const SHARED_GPX_CACHE = 'gpx-tracker-shared-v1';
+const CACHE_NAME = 'gpx-planner-v38';
+const TILES_CACHE = 'gpx-planner-tiles-v1';
+const SHARED_GPX_CACHE = 'gpx-planner-shared-v1';
 const MAX_SHARED_GPX_SIZE = 25 * 1024 * 1024;
 const MAX_TILES = 500;
 
 const APP_SHELL = [
   './',
   './index.html',
-  './css/style.css?v=37',
-  './js/app.js?v=37',
-  './js/route-replay.js?v=37',
-  './js/track-creator.js?v=37',
+  './css/style.css?v=38',
+  './js/app.js?v=38',
+  './js/route-replay.js?v=38',
+  './js/track-creator.js?v=38',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -42,7 +42,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then(keys =>
       Promise.all(keys
-        .filter(key => (key.startsWith('gpx-tracker-v') || key.startsWith('gpx-planner-v')) && key !== CACHE_NAME)
+        .filter(key => key.startsWith('gpx-planner-v') && key !== CACHE_NAME)
         .map(key => caches.delete(key)))
     ).then(() => self.clients.claim())
   );
@@ -101,6 +101,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  if (new URL(url).hostname === 'tiles.openfreemap.org' || event.request.method !== 'GET') return;
   // Map tiles: network-first with cache fallback
   if (url.includes('tile.openstreetmap.org') || url.includes('arcgisonline.com')) {
     event.respondWith(
