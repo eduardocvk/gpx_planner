@@ -109,6 +109,7 @@ function initCreator() {
 
   creator.initialized = true;
   setupWorkspace();
+  setupSmartPlan();
   renderWaypointList();
 
   setTimeout(() => {
@@ -124,6 +125,7 @@ function setupCreatorEvents() {
     modeToggle.addEventListener('change', () => {
       if (creator.isRouting) { modeToggle.checked = creator.mode === 'road'; return; }
       creator.mode = modeToggle.checked ? 'road' : 'manual';
+      refreshSmartPlan();
       persistDraft();
       const profSelector = document.getElementById('profileSelector');
       if (profSelector) profSelector.style.display = creator.mode === 'road' ? 'inline-block' : 'none';
@@ -536,6 +538,17 @@ async function enrichElevations(points, forceRefresh = false) {
 }
 
 async function fetchRoute(from, to) {
+  const criteria = creator.criteria || {};
+  const filters = criteria.avoidDirt || criteria.avoidMajor || criteria.avoidSteep;
+  const body = { coordinates:[[from.lng,from.lat],[to.lng,to.lat]], elevation:true };
+  if (Object.values(criteria).some(Boolean)) configureDirections(body, criteria, filters);
+  const routes = await requestDirections(body);
+  const route = filters ? routes.find(r => matchesCriteria(r,criteria)) : routes[0];
+  if (!route) throw new Error('Ninguna ruta cumple los filtros. Revisa las restricciones.');
+  return enrichElevations(route.points);
+}
+
+async function requestDirections(body) {
   // Use POST request to /v2/directions/{profile}/geojson so ORS returns 3D coordinates [lon, lat, ele]
   const routingProfile = creator.profile === 'cycling-greenway' ? 'cycling-regular' : creator.profile;
   const url = `https://api.heigit.org/openrouteservice/v2/directions/${routingProfile}/geojson`;
@@ -543,7 +556,7 @@ async function fetchRoute(from, to) {
   const requestOptions = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': creator.apiKey },
-    body: JSON.stringify({ coordinates: [[from.lng, from.lat], [to.lng, to.lat]], elevation: true })
+    body: JSON.stringify(body)
   };
   let response = null;
   let lastError = null;
@@ -562,21 +575,18 @@ async function fetchRoute(from, to) {
   if (response.status === 429) throw new Error('Límite de rutas alcanzado. Inténtalo más tarde.');
   if (!response.ok) throw new Error('No se pudo calcular el tramo (' + response.status + '). Prueba en una vía cercana.');
   const data = await response.json();
-  const coords = data.features?.[0]?.geometry?.coordinates;
-  if (!Array.isArray(coords) || coords.length < 2 ||
-      !coords.every(c => Number.isFinite(c?.[0]) && Number.isFinite(c?.[1]))) {
-    throw new Error('No se encontró una vía entre estos puntos.');
+  const routes = [];
+  for (const feature of data.features || []) {
+    const coords = feature?.geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2 ||
+        !coords.every(c => Number.isFinite(c?.[0]) && Number.isFinite(c?.[1]))) continue;
+    routes.push({
+      points: coords.map(([lon,lat,ele]) => [lat,lon,Number.isFinite(ele) ? Math.round(ele) : 0]),
+      extras: feature.properties?.extras || {}
+    });
   }
-
-  // ORS returns [lon, lat, ele] 3D coordinates in GeoJSON format
-  let points = coords.map(c => [c[1], c[0], c[2] !== undefined ? Math.round(c[2]) : 0]);
-
-  // Keep the elevation produced by the routed geometry. Query terrain elevation
-  // only when the routing service did not provide it (terrain DEMs can create
-  // false ravines under bridges, tunnels and greenways).
-  points = await enrichElevations(points);
-
-  return points;
+  if (!routes.length) throw new Error('No se encontró una vía entre estos puntos.');
+  return routes;
 }
 
 async function calculateLeg(a,b) {
@@ -803,7 +813,7 @@ function updateMidpoints() {
   }
 }
 
-async function insertWaypointAt(index, latlng) {
+async function insertWaypointAt(index, latlng, label = 'Punto en el mapa') {
   if (creator.isRouting) return;
   creator.isRouting = true;
   showRoutingSpinner(true);
@@ -813,7 +823,7 @@ async function insertWaypointAt(index, latlng) {
     legs.push(await calculateLeg(latlng, creator.waypoints[index]));
     pushUndoState();
     creator.waypoints.splice(index,0,latlng);
-    creator.waypointMeta.splice(index,0,createWaypointMeta('Punto en el mapa'));
+    creator.waypointMeta.splice(index,0,createWaypointMeta(label));
     creator.routeSegments.splice(Math.max(0,index-1),index ? 1 : 0,...legs);
     rebuildAllMarkers();
     rebuildPolyline();
@@ -1297,7 +1307,7 @@ function sampleCreatorRoute(rawPoints, maxSamples = 24) {
   return samples;
 }
 
-async function fetchCreatorFountains(rawPoints) {
+async function fetchCreatorFountains(rawPoints, category = 'water') {
   // Keep the complete route corridor, including the middle of sparse segments.
   const samples = [];
   rawPoints.forEach((point, index) => {
@@ -1315,7 +1325,7 @@ async function fetchCreatorFountains(rawPoints) {
   const routeKey = samples.map(point => `${point.lat.toFixed(6)},${point.lon.toFixed(6)}`).join(',');
   let hash = 2166136261;
   for (const char of routeKey) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-  const cacheKey = `fountains-v2:${samples.length}:${hash >>> 0}`;
+  const cacheKey = (category === 'water' ? '' : category + ':') + `fountains-v2:${samples.length}:${hash >>> 0}`;
   try {
     const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
     if (cached?.items && Date.now() - cached.savedAt < 7 * 24 * 60 * 60 * 1000) return cached.items;
@@ -1335,7 +1345,7 @@ async function fetchCreatorFountains(rawPoints) {
     const bbox = `${Math.max(-90, south)},${Math.max(-180, Math.min(...batch.map(point => point.lon)) - lonPadding)},${Math.min(90, north)},${Math.min(180, Math.max(...batch.map(point => point.lon)) + lonPadding)}`;
     // Bounding-box lookups are faster than large Overpass around queries.
     // Filter against the original segments below to retain the 400 m corridor.
-    const query = `[out:json][timeout:25];(nwr(${bbox})["amenity"="drinking_water"]["drinking_water"!="no"];nwr(${bbox})["amenity"="fountain"]["drinking_water"="yes"];nwr(${bbox})["natural"="spring"]["drinking_water"="yes"];);out center body;`;
+    const query = category !== 'water' ? poiQuery(category,bbox) : `[out:json][timeout:25];(nwr(${bbox})["amenity"="drinking_water"]["drinking_water"!="no"];nwr(${bbox})["amenity"="fountain"]["drinking_water"="yes"];nwr(${bbox})["natural"="spring"]["drinking_water"="yes"];);out center body;`;
     let lastError = null;
     let completed = false;
     for (const endpoint of endpoints) {
@@ -1587,6 +1597,7 @@ async function reorderCreatorWaypoints(fromIndex, toIndex) {
 // =============================================
 
 function updateCreatorStats() {
+  refreshSmartPlan();
   const allPoints = getAllFlatPoints();
   renderWaypointList();
   persistDraft();
@@ -1786,6 +1797,7 @@ function downloadCreatedTrack() {
 // =============================================
 
 function showRoutingSpinner(show) {
+  if (show) clearSmartPreview();
   ui('planPanel').inert = show;
   const spinner = document.getElementById('routingSpinner');
   if (spinner) {
@@ -1810,7 +1822,7 @@ const redoPlans = [];
 const ui = id => document.getElementById(id);
 function capturePlan() {
   const {waypoints, waypointMeta, routeSegments, mode, profile, editingTrackId} = creator;
-  return {version:1, mode, profile, editingTrackId, name:ui('creatorTrackName').value,
+  return {version:1, mode, profile, criteria:{...creator.criteria}, editingTrackId, name:ui('creatorTrackName').value,
     waypoints:waypoints.map(p => [p.lat,p.lng]), waypointMeta:waypointMeta.map(m => ({...m})),
     routeSegments:routeSegments.slice()};
 }
@@ -1832,6 +1844,7 @@ function restorePlan(plan) {
   creator.routeSegments = plan.routeSegments.slice();
   creator.mode = plan.mode;
   creator.profile = plan.profile;
+  restoreCriteria(plan.criteria);
   creator.editingTrackId = plan.editingTrackId;
   ui('creatorTrackName').value = plan.name;
   ui('creatorModeToggle').checked = plan.mode === 'road';

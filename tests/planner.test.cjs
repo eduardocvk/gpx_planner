@@ -91,3 +91,32 @@ test('Routed legs never fall back to straight lines on missing or invalid direct
     await assert.rejects(ctx.fetchRoute({lat:40,lng:-3},{lat:41,lng:-4}),/tramo|Límite|vía/);
   }
 });
+
+test('Smart filters preserve round trips and respect the selected activity',()=>{
+  const ctx=vm.createContext({creator:{profile:'cycling-road'}});
+  vm.runInContext(src('smart'),ctx);
+  const criteria={avoidSteps:true,avoidFerry:true,avoidDirt:true,avoidSteep:true,avoidMajor:true};
+  const loop=ctx.configureDirections({options:{round_trip:{length:10000}}},criteria,false);
+  assert.equal(loop.options.round_trip.length,10000);
+  assert.deepEqual([...loop.options.avoid_features],['ferries','steps']);
+  ctx.creator.profile='foot-hiking';
+  const leg=ctx.configureDirections({},criteria,true);
+  assert.deepEqual([...leg.options.avoid_features],['ferries']);
+  assert.equal(leg.alternative_routes.target_count,3);
+  for (const [field,code] of [['surface',8],['waytype',1],['steepness',-4],['steepness',4]]) {
+    const route={extras:{[field]:{values:[[1,2,code]]}}};
+    assert.equal(ctx.matchesCriteria(route,criteria),false);
+    assert.equal(ctx.matchesCriteria(route,{}),true);
+  }
+  assert.match(ctx.poiQuery('food','1,2,3,4'),/cafe/);
+});
+
+test('Loop keeps every original point when split into editable legs',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(src('smart'),ctx);
+  const points=[[0,0],[0,1],[0,2],[0,3],[0,4],[1,3],[1,2],[1,1],[0,0]];
+  const legs=ctx.splitLoop({points,km:8,distances:points.map((_,i)=>i)});
+  assert.equal(legs.length,4);
+  assert.deepEqual(Array.from(legs).flatMap((leg,i)=>leg.slice(i?1:0)),points);
+  assert.equal(ctx.loopBearing({points}),90);
+});

@@ -2263,3 +2263,30 @@ body:has(#vistaAnalizar:not(.hidden)) > footer { display: none; }
   .app-nav-button { padding:0 6px; }
   .app-brand-name { font-size:14px; }
 }
+
+
+#smartPlan { color:#183e31; font-size:13px; border-block:1px solid #dfe9e2; padding:12px 0; }
+#smartPlan summary { font-weight:750; cursor:pointer; padding:4px 0; }
+#smartPlan [hidden] { display:none; }
+#smartPlan label { display:block; font-weight:600; margin:9px 0; }
+#smartPlan input[type=checkbox] { accent-color:#126844; vertical-align:middle; margin-right:4px; }
+#smartPlan select, #smartPlan input[type=number] {
+  display:block; width:100%; min-width:0; border:1px solid #dce5dd; margin-top:5px;
+  padding:8px; border-radius:10px; height:42px; background:#f7faf7;
+}
+#smartPlan p { color:#52675e; font-size:12px; line-height:1.45; }
+.smart-tabs,.smart-pair { display:flex; gap:4px; margin:8px 0; }
+.smart-tabs { background:#edf3ef; border-radius:10px; padding:3px; }
+.smart-tabs > *, .smart-pair > * { flex:1; min-width:0; }
+#smartPlan button { font-size:12px; font-weight:700; border-radius:8px; padding:9px 2px; min-height:38px; cursor:pointer; }
+#smartPlan button:disabled { opacity:.55; cursor:default; }
+#smartPlan button[aria-pressed=true] { background:white; box-shadow:0 1px 5px #16382625; color:#116141; }
+#smartFind, #smartApply { width:100%; background:#126844; color:white; }
+#smartFind { margin:8px 0; }
+#smartCancel, #smartMap { background:#edf3ef; }
+@media (min-width:901px) { #smartMap { display:none; } }
+#smartResults { max-height:205px; overflow:auto; }
+#smartResults button { display:block; width:100%; text-align:left; border:1px solid #dee8e1; margin:5px 0; padding:9px; overflow-wrap:anywhere; }
+#smartResults button[aria-pressed=true] { border-color:#1563ce; background:#edf5ff; color:#164997; }
+#smartPlan #avoidPanel { font-size:12px; padding-block:4px; }
+#smartStatus:empty { display:none; }

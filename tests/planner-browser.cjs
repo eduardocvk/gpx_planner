@@ -59,6 +59,33 @@ server.listen(0,'127.0.0.1',async ()=>{
       assert.ok(result[0] && result[1]>2);
       await p.click('#btnRecalculate');
       await p.waitForFunction(()=>!creator.isRouting && document.querySelector('#creatorSaveStatus').innerText.includes('recalculada'));
+      await p.click('#smartPlan > summary');
+      await p.click('#smartFind');
+      const results = p.locator('#smartResults button');
+      await results.first().waitFor({timeout:25000});
+      console.log(await results.allTextContents());
+      if (await p.isEnabled('#smartApply')) await p.click('#smartApply');
+      else assert.match(await p.innerText('#smartStatus'),/actual/);
+      const original=await p.evaluate(()=>JSON.stringify(creator.routeSegments));
+      await p.click('[data-tool=loop]');
+      await p.fill('#loopKm','10');
+      await p.selectOption('#loopHeading','90');
+      await p.click('#smartFind');
+      await results.first().waitFor({timeout:45000});
+      console.log(await results.allTextContents());
+      await p.click('#smartApply');
+      assert.equal(await p.innerText('#creatorPoints'),'5');
+      await p.click('#btnUndo');
+      assert.equal(await p.evaluate(()=>JSON.stringify(creator.routeSegments)),original);
+      const [lat,lon]=await p.evaluate(()=>creator.routeSegments[0][15]);
+      await p.route('**/interpreter*',r=>r.fulfill({json:{elements:[{id:1,type:'node',lat,lon,tags:{name:'Café'}}]}}));
+      await p.click('[data-tool=places]');
+      await p.selectOption('#poiType','food');
+      await p.click('#smartFind');
+      await results.first().waitFor();
+      await p.click('#smartApply');
+      await p.waitForFunction(()=>creator.waypoints.length===3);
+      assert.deepEqual(errors,[]);
       return;
     }
     await p.fill('#creatorTrackName','Prueba');
@@ -105,6 +132,25 @@ server.listen(0,'127.0.0.1',async ()=>{
       })));
       assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
+    await p.click('#smartPlan > summary');
+    await p.click('#avoidPanel > summary');
+    await p.check('#avoidDirt');
+    await p.route('**/v2/directions/**',r=>{
+      const body=r.request().postDataJSON();
+      const [a,b]=body.coordinates;
+      const features=[8,3].map(code=>({
+        geometry:{coordinates:[[...a,150],[(a[0]+b[0])/2,a[1]+0.001*code,160],[...b,200]]},
+        properties:{extras:{surface:{values:[[0,2,code]]}}}
+      }));
+      r.fulfill({json:{features}});
+    });
+    await p.click('#smartFind');
+    await p.waitForSelector('#smartResults button');
+    assert.equal(await p.locator('#smartResults button').count(),1);
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await p.click('#smartApply');
+    assert.ok(await p.evaluate(()=>creator.routeSegments[0][1][0]===creator.waypoints[0].lat+0.003));
+    await p.click('#btnUndo');
     await p.click('#btnAnalyzeCreated');
     await p.waitForSelector('#vistaAnalizar');
     const fallback = await browser.newPage({serviceWorkers:'block'});

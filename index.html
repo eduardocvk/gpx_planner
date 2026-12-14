@@ -35,7 +35,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="css/style.css?v=39">
+  <link rel="stylesheet" href="css/style.css?v=40">
 </head>
 
 <body class="bg-gray-100 text-gray-800 min-h-screen flex flex-col">
@@ -416,6 +416,51 @@
             <button id="btnAddWaypointSearch" type="button" class="planner-add-waypoint">＋ Añadir otro punto</button>
           </section>
 
+          <details id="smartPlan">
+            <summary>Planificación inteligente</summary>
+            <div class="smart-tabs">
+              <button data-tool="variants" aria-pressed="true">Alternativas</button>
+              <button data-tool="loop" aria-pressed="false">Circular</button>
+              <button data-tool="places" aria-pressed="false">Lugares</button>
+            </div>
+            <div id="variants">
+              <label>Tramo<select id="smartLeg"></select></label>
+            </div>
+            <div id="loop" hidden>
+              <div class="smart-pair">
+                <label>Distancia (km)<input id="loopKm" type="number" min="1" max="100" step="1" value="20"></label>
+                <label>Hacia<select id="loopHeading">
+                  <option value="">Cualquier zona</option><option value="0">Norte</option><option value="90">Este</option>
+                  <option value="180">Sur</option><option value="270">Oeste</option>
+                </select></label>
+              </div>
+              <p>Desde A. Distancia y orientación aproximadas. Elige una propuesta antes de sustituir la ruta.</p>
+            </div>
+            <div id="places" hidden>
+              <label>A menos de 400 m del recorrido<select id="poiType">
+                <option value="water">Fuentes de agua potable</option><option value="food">Cafés y restaurantes</option>
+                <option value="bike">Talleres y tiendas de bici</option><option value="nature">Miradores, cumbres y cascadas</option>
+                <option value="rail">Estaciones de tren</option><option value="parking">Aparcamientos</option>
+                <option value="sleep">Alojamiento y refugios</option><option value="sights">Monumentos y museos</option>
+              </select></label>
+            </div>
+            <details id="avoidPanel">
+              <summary>Restricciones y preferencias</summary>
+              <label><input id="avoidFerry" type="checkbox"> Evitar ferris</label>
+              <label id="stepsOption"><input id="avoidSteps" type="checkbox"> Evitar escaleras</label>
+              <label><input id="avoidMajor" type="checkbox"> Evitar carreteras principales</label>
+              <label><input id="avoidDirt" type="checkbox"> Evitar tierra y grava</label>
+              <label><input id="avoidSteep" type="checkbox"> Evitar pendientes del 10 % o más</label>
+              <p>Se aplican a nuevos cálculos por vías. Los tres últimos filtros descartan propuestas con tramos identificados en el mapa. Puede haber zonas sin datos.</p>
+            </details>
+            <button id="smartFind">Buscar alternativas</button>
+            <p id="smartStatus" role="status"></p>
+            <div id="smartResults"></div>
+            <div class="smart-pair" id="smartActions" hidden>
+              <button id="smartCancel">Cancelar</button><button id="smartMap">Ver mapa</button><button id="smartApply">Aplicar</button>
+            </div>
+          </details>
+
           <!-- Mode Toggle -->
           <div class="flex items-center gap-2">
             <span class="text-xs font-bold text-gray-500 uppercase tracking-wider">Manual</span>
@@ -643,8 +688,9 @@
   <!-- App Logic (Cache-busted) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
-  <script src="js/app.js?v=39"></script>
-  <script src="js/route-replay.js?v=39"></script>
-  <script src="js/track-creator.js?v=39"></script>
+  <script src="js/app.js?v=40"></script>
+  <script src="js/route-replay.js?v=40"></script>
+  <script src="js/track-creator.js?v=40"></script>
+  <script src="js/smart.js?v=40"></script>
 </body>
 </html>
