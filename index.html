@@ -35,7 +35,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="css/style.css?v=38">
+  <link rel="stylesheet" href="css/style.css?v=39">
 </head>
 
 <body class="bg-gray-100 text-gray-800 min-h-screen flex flex-col">
@@ -436,6 +436,7 @@
               <option value="foot-hiking">🥾 Sendas / Senderismo (Trail)</option>
               <option value="foot-walking">🚶 Caminar / Paseo</option>
             </select>
+            <button type="button" disabled id="btnRecalculate" class="planner-add-waypoint disabled:hidden">↻ Recalcular por vías y sendas</button>
           </div>
         </div>
       </div>
@@ -642,8 +643,8 @@
   <!-- App Logic (Cache-busted) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
-  <script src="js/app.js?v=38"></script>
-  <script src="js/route-replay.js?v=38"></script>
-  <script src="js/track-creator.js?v=38"></script>
+  <script src="js/app.js?v=39"></script>
+  <script src="js/route-replay.js?v=39"></script>
+  <script src="js/track-creator.js?v=39"></script>
 </body>
 </html>

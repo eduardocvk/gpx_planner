@@ -80,3 +80,14 @@ test('Concurrent edits keep both GPX versions', async()=>{
   await a.sync(); await b.sync(); await b.sync(); await a.sync();
   assert.deepEqual([...a.local.values()].map(t=>t.nombre).sort(),['A','B (copia local)']);
 });
+
+
+test('Routed legs never fall back to straight lines on missing or invalid directions',async()=>{
+  for (const response of [{ok:false,status:410},{ok:false,status:429},
+      {ok:true,json:async()=>({features:[]})},{ok:true,json:async()=>({features:[{geometry:{coordinates:[[1,2]]}}]})}]) {
+    const ctx=vm.createContext({creator:{profile:'cycling-road'},fetch:async()=>response,
+      AbortSignal,interpolateSegmentPoints(){throw Error('unexpected interpolation')}});
+    vm.runInContext(section(editor,'async function fetchRoute','async function calculateLeg'),ctx);
+    await assert.rejects(ctx.fetchRoute({lat:40,lng:-3},{lat:41,lng:-4}),/tramo|Límite|vía/);
+  }
+});

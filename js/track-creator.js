@@ -217,13 +217,15 @@ function setupLocationSearch() {
 
 async function searchCreatorPlaces(query) {
   creator.apiKey = creator.apiKey || DEFAULT_ORS_KEY;
-  const params = new URLSearchParams({ api_key: creator.apiKey, text: query, size: '6', lang: 'es' });
+  const params = new URLSearchParams({ text: query, size: '6', lang: 'es' });
   if (creator.map) {
     const center = creator.map.getCenter();
     params.set('focus.point.lat', center.lat.toFixed(6));
     params.set('focus.point.lon', center.lng.toFixed(6));
   }
-  const response = await fetch(`https://api.openrouteservice.org/geocode/autocomplete?${params}`);
+  const response = await fetch(`https://api.heigit.org/pelias/v1/autocomplete?${params}`, {
+    headers: { Authorization: creator.apiKey }
+  });
   if (!response.ok) throw new Error(`Geocodificación HTTP ${response.status}`);
   const data = await response.json();
   return (data.features || []).map(feature => ({
@@ -394,7 +396,7 @@ async function addWaypoint(latlng, options = {}) {
       }
     } catch (err) {
       console.error('Routing error:', err);
-      showCreatorNotice('No se pudo calcular el tramo. Inténtalo de nuevo o usa el modo manual.', 'warning');
+      showCreatorNotice(err.message + ' No se añadió el punto.', 'warning');
       creator.waypoints.pop();
       creator.waypointMeta.pop();
       creator.undoStack.pop();
@@ -533,10 +535,10 @@ async function enrichElevations(points, forceRefresh = false) {
   }
 }
 
-async function fetchRoute(from, to, strict = false) {
+async function fetchRoute(from, to) {
   // Use POST request to /v2/directions/{profile}/geojson so ORS returns 3D coordinates [lon, lat, ele]
   const routingProfile = creator.profile === 'cycling-greenway' ? 'cycling-regular' : creator.profile;
-  const url = `https://api.openrouteservice.org/v2/directions/${routingProfile}/geojson`;
+  const url = `https://api.heigit.org/openrouteservice/v2/directions/${routingProfile}/geojson`;
 
   const requestOptions = {
     method: 'POST',
@@ -547,38 +549,25 @@ async function fetchRoute(from, to, strict = false) {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      response = await fetch(url, requestOptions);
-      if (response.ok || ![429, 500, 502, 503, 504].includes(response.status)) break;
+      response = await fetch(url, { ...requestOptions, signal: AbortSignal.timeout(12000) });
+      if (response.ok || ![500, 502, 503, 504].includes(response.status)) break;
     } catch (error) {
       lastError = error;
     }
     if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 450 * (attempt + 1)));
   }
 
-  if (!response) {
-    console.warn('Routing service unavailable:', lastError);
-    showCreatorNotice('Servicio de rutas no disponible. Se ha añadido un tramo recto provisional.', 'warning');
-    if (strict) throw new Error('Ruta no disponible');
-    return enrichElevations(interpolateSegmentPoints(from, to, 0.05), true);
-  }
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    console.warn('Routing service response:', response.status, errData);
-    showCreatorNotice('No se pudo seguir la carretera. Se ha añadido un tramo recto provisional.', 'warning');
-    if (strict) throw new Error('Ruta no disponible');
-    return enrichElevations(interpolateSegmentPoints(from, to, 0.05), true);
-  }
-
+  // A failed request must never create a manual segment in routed mode.
+  if (!response) throw new Error('No hay conexión con el servicio de rutas.', {cause:lastError});
+  if (response.status === 429) throw new Error('Límite de rutas alcanzado. Inténtalo más tarde.');
+  if (!response.ok) throw new Error('No se pudo calcular el tramo (' + response.status + '). Prueba en una vía cercana.');
   const data = await response.json();
-
-  if (!data.features || data.features.length === 0) {
-    showCreatorNotice('No se encontró una vía entre esos puntos. Se ha añadido un tramo recto provisional.', 'warning');
-    if (strict) throw new Error('Ruta no disponible');
-    return enrichElevations(interpolateSegmentPoints(from, to, 0.05), true);
+  const coords = data.features?.[0]?.geometry?.coordinates;
+  if (!Array.isArray(coords) || coords.length < 2 ||
+      !coords.every(c => Number.isFinite(c?.[0]) && Number.isFinite(c?.[1]))) {
+    throw new Error('No se encontró una vía entre estos puntos.');
   }
 
-  const coords = data.features[0].geometry.coordinates;
   // ORS returns [lon, lat, ele] 3D coordinates in GeoJSON format
   let points = coords.map(c => [c[1], c[0], c[2] !== undefined ? Math.round(c[2]) : 0]);
 
@@ -591,7 +580,7 @@ async function fetchRoute(from, to, strict = false) {
 }
 
 async function calculateLeg(a,b) {
-  return creator.mode === 'manual' ? enrichElevations(interpolateSegmentPoints(a,b,0.05)) : fetchRoute(a,b,true);
+  return creator.mode === 'manual' ? enrichElevations(interpolateSegmentPoints(a,b,0.05)) : fetchRoute(a,b);
 }
 
 async function recalculateSegmentsAround(index) {
@@ -879,7 +868,7 @@ async function deleteWaypointAt(index) {
       const next = creator.waypoints[index];
       let replacement;
       if (creator.mode === 'road') {
-        replacement = await fetchRoute(previous, next,true);
+        replacement = await fetchRoute(previous, next);
       } else {
         replacement = await enrichElevations(interpolateSegmentPoints(previous, next, 0.05));
       }
@@ -964,7 +953,7 @@ async function returnToStart() {
 
   pushUndoState();
 
-  if (creator.mode === 'road' && creator.apiKey) {
+  if (creator.mode === 'road') {
     creator.isRouting = true;
     showRoutingSpinner(true);
     try {
@@ -980,7 +969,7 @@ async function returnToStart() {
       }
     } catch (err) {
       console.error('Return routing error:', err);
-      alert('Error calculando la vuelta: ' + err.message);
+      showCreatorNotice(err.message, 'warning');
       creator.undoStack.pop(); // Rollback undo
     } finally {
       creator.isRouting = false;
@@ -1631,6 +1620,7 @@ function updateCreatorStats() {
   const hasPoints = creator.waypoints.length > 0;
   const hasTrack = creator.waypoints.length >= 2;
   document.getElementById('btnUndo').disabled = creator.undoStack.length === 0;
+  ui('btnRecalculate').disabled = !hasTrack;
   document.getElementById('btnReturnToStart').disabled = !hasTrack;
   document.getElementById('btnReverseTrack').disabled = !hasTrack;
   document.getElementById('btnDeletePoint').disabled = !hasPoints;
@@ -1884,9 +1874,9 @@ function travelHistory(from, to) {
   restorePlan(from.pop());
 }
 
-async function changeActivity(profile) {
+async function changeActivity(profile, force = false) {
   if (creator.isRouting) { ui('creatorProfile').value = creator.profile; return; }
-  if (profile === creator.profile) return;
+  if (!force && profile === creator.profile) return;
   if (!creator.routeSegments.length || creator.mode === 'manual') {
     creator.profile = profile;
     updateCreatorStats();
@@ -1906,6 +1896,7 @@ async function changeActivity(profile) {
     updateMidpoints();
     updateCreatorStats();
     fitCreatorRoute();
+    showCreatorNotice('Ruta recalculada. Puedes deshacer el cambio.');
   } catch {
     restorePlan(creator.undoStack.pop());
     showCreatorNotice('No se pudo recalcular. Se conserva el recorrido anterior.', 'warning');
@@ -1972,6 +1963,7 @@ function setupWorkspace() {
   };
   toggle('togglePlan','panel-closed',true);
   toggle('toggleProfile','profile-open',false);
+  ui('btnRecalculate').onclick = () => changeActivity(creator.profile, true);
   ui('btnRedo').onclick = () => travelHistory(redoPlans,creator.undoStack);
   ui('creatorTrackName').addEventListener('input', () => persistDraft());
   creator.map.on('contextmenu', event => routeMenu(event.latlng));

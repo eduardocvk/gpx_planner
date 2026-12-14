@@ -46,6 +46,21 @@ server.listen(0,'127.0.0.1',async ()=>{
     await p.waitForSelector('#tablaHistorial .btn-edit');
     assert.match(await p.innerText('#tablaHistorial'),/Anterior/);
     await create();
+    if (process.env.PLANNER_LIVE) {
+      await p.unroute('**/v2/directions/**');
+      const result = await p.evaluate(async()=>{
+        const places = await searchCreatorPlaces('Madrid');
+        const a = L.latLng(40.4168,-3.7038), b = L.latLng(40.423,-3.718);
+        await addWaypoint(a);
+        await addWaypoint(b);
+        return [places.length,creator.routeSegments[0]?.length || 0,creator.elevationGain];
+      });
+      console.log('Search results, geometry points, ascent', result);
+      assert.ok(result[0] && result[1]>2);
+      await p.click('#btnRecalculate');
+      await p.waitForFunction(()=>!creator.isRouting && document.querySelector('#creatorSaveStatus').innerText.includes('recalculada'));
+      return;
+    }
     await p.fill('#creatorTrackName','Prueba');
     await p.mouse.click(650,350);
     await p.mouse.click(960,490);
