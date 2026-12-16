@@ -243,8 +243,7 @@ function previewChoices(choices, isPoi) {
     button.onclick=()=>select(i,true);
     const tooltip=document.createElement('span');
     tooltip.textContent=choice.label;
-    tooltip.style.cssText='display:block;max-width:180px;white-space:normal;overflow-wrap:anywhere';
-    shape.bindTooltip(tooltip);
+    shape.bindTooltip(tooltip,{className:'smart-map-tooltip',direction:'top',offset:[0,-10]});
     shape.on('click',()=>{
       select(i,false);
       button.scrollIntoView({block:'nearest'});
