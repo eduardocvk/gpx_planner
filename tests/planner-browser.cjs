@@ -259,6 +259,24 @@ server.listen(0,'127.0.0.1',async ()=>{
     await p.waitForSelector('#vistaAnalizar');
     await p.waitForSelector('#map canvas.maplibregl-canvas');
     await p.waitForSelector('#analysisDock #statusContainer');
+    assert.equal(await p.locator('#installBanner').count(),0);
+    assert.equal(await p.isVisible('#btnInstall'),false);
+    const offerInstall=()=>p.evaluate(()=>{
+      const event=new Event('beforeinstallprompt',{cancelable:true});
+      event.prompt=async()=>{window.promptCount=(window.promptCount||0)+1};
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    assert.ok(await offerInstall());
+    const installBox=await p.locator('#btnInstall').boundingBox();
+    const analyzeBox=await p.locator('#tabAnalizar').boundingBox();
+    assert.ok(installBox.x>=analyzeBox.x+analyzeBox.width && installBox.x+installBox.width<=320);
+    await p.click('#btnInstall');
+    assert.equal(await p.evaluate(()=>window.promptCount),1);
+    assert.equal(await p.isVisible('#btnInstall'),false);
+    await offerInstall();
+    await p.evaluate(()=>window.dispatchEvent(new Event('appinstalled')));
+    assert.equal(await p.isVisible('#btnInstall'),false);
     assert.equal(await p.isVisible('#analysisPanel'),false);
     await p.waitForTimeout(350);
     const mapView=()=>p.evaluate(()=>[map.getZoom(),map.getCenter().lat,map.getCenter().lng,map.getSize().y]);

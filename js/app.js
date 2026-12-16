@@ -2301,25 +2301,29 @@ function switchToTab(tab) {
 // 8. PWA INSTALL
 // =============================================
 
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  deferredPrompt = e;
-  document.getElementById('installBanner').classList.remove('hidden');
+const installButton = document.getElementById('btnInstall');
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  deferredPrompt = event;
+  installButton.hidden = false;
 });
 
 window.addEventListener('appinstalled', () => {
-  document.getElementById('installBanner').classList.add('hidden');
+  installButton.hidden = true;
   deferredPrompt = null;
 });
 
-function installApp() {
+installButton.addEventListener('click', async () => {
   if (!deferredPrompt) return;
-  deferredPrompt.prompt();
-  deferredPrompt.userChoice.then(() => {
-    document.getElementById('installBanner').classList.add('hidden');
-    deferredPrompt = null;
-  });
-}
+  const prompt = deferredPrompt;
+  deferredPrompt = null;
+  installButton.hidden = true;
+  try {
+    await prompt.prompt();
+  } catch (error) {
+    console.warn('No se pudo abrir la instalación', error);
+  }
+});
 
 // Register Service Worker
 if ('serviceWorker' in navigator) {
@@ -2426,13 +2430,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('tabHistorial').addEventListener('click', () => switchToTab('historial'));
   document.getElementById('tabCrear').addEventListener('click', () => switchToTab('crear'));
 
-  // PWA install buttons
-  const installBtn = document.getElementById('btnInstall');
-  const dismissBtn = document.getElementById('btnDismiss');
-  if (installBtn) installBtn.addEventListener('click', installApp);
-  if (dismissBtn) dismissBtn.addEventListener('click', () => {
-    document.getElementById('installBanner').classList.add('hidden');
-  });
+
 
   // Handle drag and drop
   const body = document.body;

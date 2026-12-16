@@ -1428,20 +1428,25 @@ body.route-replay-open {
   background-clip: text;
 }
 
-/* --- Install Banner --- */
-.install-banner {
-  animation: slideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+/* PWA installation is available only when the browser offers it. */
+#btnInstall:not([hidden]) {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  padding-inline:10px;
+  color:#126844;
+  background:#e2f4e9;
+  cursor:pointer;
 }
-
-@keyframes slideUp {
-  from {
-    transform: translateY(100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
+#btnInstall:hover { background:#cdebd8; }
+#btnInstall:focus-visible { outline:2px solid #126844; outline-offset:1px; }
+@media (max-width:600px) {
+  #btnInstall:not([hidden]) { width:36px; padding:0; flex:none; }
+  #btnInstall span { display:none; }
+}
+@media (max-width:460px) {
+  .app-header-inner:has(#btnInstall:not([hidden])) .app-brand-name { display:none; }
 }
 
 /* --- Fade In --- */
