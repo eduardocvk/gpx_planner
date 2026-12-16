@@ -218,6 +218,26 @@ server.listen(0,'127.0.0.1',async ()=>{
     await p.click('#btnAnalyzeCreated');
     await p.waitForSelector('#vistaAnalizar');
     await p.waitForSelector('#map canvas.maplibregl-canvas');
+    await p.waitForSelector('#analysisDock #statusContainer');
+    assert.equal(await p.isVisible('#analysisPanel'),false);
+    await p.waitForTimeout(350);
+    const mapView=()=>p.evaluate(()=>[map.getZoom(),map.getCenter().lat,map.getCenter().lng,map.getSize().y]);
+    const beforePanels=await mapView();
+    for (const id of ['routeProfile','routeSurface','routeClimbs']) {
+      await p.click('[aria-controls="'+id+'"]');
+      assert.equal(await p.isVisible('#'+id),true);
+      assert.equal(await p.locator('#analyzerDetails > div:visible').count(),1);
+      assert.deepEqual(await mapView(),beforePanels);
+      await checkWidth();
+    }
+    await p.keyboard.press('Escape');
+    assert.equal(await p.isVisible('#analysisPanel'),false);
+    await p.click('[aria-controls="routeProfile"]');
+    await p.click('#btnToggleChartFullscreen');
+    await p.keyboard.press('Escape');
+    assert.ok(await p.isVisible('#routeProfile'));
+    await p.click('#closeAnalysisPanel');
+    assert.deepEqual(await mapView(),beforePanels);
     for (const id of ['map','mapCrear']) {
       const selected=await p.locator('#'+id+' .leaflet-control-layers-base label').evaluateAll(
         labels=>labels.find(label=>label.querySelector('input:checked'))?.textContent);
