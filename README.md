@@ -22,7 +22,16 @@ Analizador de rutas GPX con mapas interactivos y perfiles altimétricos coloread
 
 El analizador abre el mapa a toda altura. Arrastra el tirador inferior para ajustar libremente el espacio del mapa y de los detalles. Los datos, el perfil, las superficies y las subidas se desplazan dentro del panel sin ocultar el mapa. Con teclado, las flechas arriba y abajo ajustan la altura, Inicio contrae el panel y Fin lo amplía. Pulsar el tirador alterna entre contraído y media pantalla. Guardar ruta está disponible en el menú de opciones (•••).
 
-Las fuentes se consultan en OpenStreetMap en un corredor de 400 m a lo largo de toda la ruta. Se muestran puntos de agua potable y fuentes etiquetadas como potables; la información depende del registro de OSM y no garantiza su estado actual.
+La capa de fuentes mantiene un corredor de 400 m a lo largo de la ruta. Los datos de OpenStreetMap no garantizan la potabilidad ni el estado actual.
+
+## Planificación inteligente
+
+- **Lugares** permite combinar categorías, buscar en el mapa visible o elegir un radio de 250 m a 5 km alrededor del trazado, el inicio o el destino. El kilómetro de paso corresponde a la proyección más próxima sobre la ruta. La separación se mide en línea recta y no incluye el desvío por caminos. Se muestran los primeros 60 resultados según el orden elegido.
+- La búsqueda consulta OpenPOIService de HeiGIT con la clave configurada para rutas y recurre a Overpass de Private.coffee si falla. Se envían las zonas consultadas y las categorías. La cobertura de cada proveedor puede variar. Las respuestas válidas se guardan por zona durante 24 horas, o cinco minutos si están vacías. Si faltan zonas, repite la búsqueda para recuperar los resultados pendientes. Puedes cancelarla en cualquier momento.
+- **Alternativas** compara distancia, ascenso estimado, pendiente máxima de subida en intervalos de al menos 100 m y firme según los datos disponibles. El comparador se refiere al tramo seleccionado.
+- **Circulares** ordena hasta tres propuestas por distancia, orientación y desnivel positivo. El objetivo es opcional y no garantiza una coincidencia exacta. La diferencia se indica en metros.
+
+Para comprobar la lógica ejecuta `node --test tests/planner.test.cjs`. Con Playwright y Chrome disponibles, ejecuta `node tests/planner-browser.cjs`. La variable de entorno `POI_LIVE=1` activa una búsqueda real en Madrid y `PLANNER_LIVE=1` prueba el servicio de rutas. Ejecuta cada modo por separado.
 
 
 ## Escala de pendientes

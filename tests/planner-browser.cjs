@@ -46,6 +46,19 @@ server.listen(0,'127.0.0.1',async ()=>{
     await p.waitForSelector('#tablaHistorial .btn-edit');
     assert.match(await p.innerText('#tablaHistorial'),/Anterior/);
     await create();
+    if (process.env.POI_LIVE) {
+      await p.unroute('**/interpreter*');
+      await p.evaluate(()=>addWaypoint(L.latLng(40.4168,-3.7038)));
+      await p.click('#smartPlan > summary');
+      await p.click('[data-tool=places]');
+      await p.check('#poiTypes input[value=food]');
+      await p.click('#smartFind');
+      await p.waitForFunction(()=>!document.querySelector('#smartFind').disabled,null,{timeout:90000});
+      console.log(await p.innerText('#smartStatus'));
+      assert.ok(await p.locator('#smartResults button').count()>0);
+      assert.deepEqual(errors,[]);
+      return;
+    }
     if (process.env.PLANNER_LIVE) {
       await p.unroute('**/v2/directions/**');
       const result = await p.evaluate(async()=>{
@@ -80,7 +93,9 @@ server.listen(0,'127.0.0.1',async ()=>{
       const [lat,lon]=await p.evaluate(()=>creator.routeSegments[0][15]);
       await p.route('**/interpreter*',r=>r.fulfill({json:{elements:[{id:1,type:'node',lat,lon,tags:{name:'Café'}}]}}));
       await p.click('[data-tool=places]');
-      await p.selectOption('#poiType','food');
+      await p.route('**/openpoiservice/**',r=>r.fulfill({status:503}));
+      await p.check('#poiTypes input[value=food]');
+      await p.uncheck('#poiTypes input[value=water]');
       await p.click('#smartFind');
       await results.first().waitFor();
       await p.click('#smartApply');
@@ -123,6 +138,14 @@ server.listen(0,'127.0.0.1',async ()=>{
     await p.locator('.btn-edit:visible').first().click();
     await p.waitForSelector('#mapCrear');
     assert.equal(await p.inputValue('#creatorProfile'),'cycling-mountain');
+    const checkWidth=async()=>{
+      // Wait for the responsive panel and chart to finish resizing.
+      await p.evaluate(async()=>{
+        const animations=document.getAnimations().filter(a=>a.effect.getComputedTiming().endTime<1500);
+        await Promise.allSettled(animations.map(a=>a.finished));
+      });
+      await p.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth,null,{timeout:2500});
+    };
     for (const width of [1280,920,390,320]) {
       await p.setViewportSize({width,height:800});
       await p.click('#toggleProfile');
@@ -130,7 +153,7 @@ server.listen(0,'127.0.0.1',async ()=>{
         const el=document.querySelector(s),{x,y,width,height}=el.getBoundingClientRect();
         return [x,y,width,height,el.contains(document.elementFromPoint(x+width/2,y+height/2))];
       })));
-      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await checkWidth();
     }
     await p.click('#smartPlan > summary');
     await p.click('#avoidPanel > summary');
@@ -147,10 +170,37 @@ server.listen(0,'127.0.0.1',async ()=>{
     await p.click('#smartFind');
     await p.waitForSelector('#smartResults button');
     assert.equal(await p.locator('#smartResults button').count(),1);
-    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await checkWidth();
     await p.click('#smartApply');
     assert.ok(await p.evaluate(()=>creator.routeSegments[0][1][0]===creator.waypoints[0].lat+0.003));
     await p.click('#btnUndo');
+    await p.click('[data-tool=places]');
+    await p.check('#poiTypes input[value=food]');
+    await p.selectOption('#poiRadius','1000');
+    await p.selectOption('#poiScope','start');
+    const [lat,lon]=await p.evaluate(()=>creator.routeSegments[0][0]);
+    await p.route('**/openpoiservice/**',r=>r.fulfill({json:{features:[{
+      geometry:{coordinates:[lon,lat]},properties:{osm_type:1,osm_id:55,category_ids:{564:{}},osm_tags:{name:'Café'}}
+    }]}}));
+    await p.click('#smartFind');
+    await p.waitForSelector('#smartResults button');
+    assert.match(await p.innerText('#smartResults'),/Café.*Km 0\.0/s);
+    await checkWidth();
+    await p.click('#smartCancel');
+    await p.click('[data-tool=loop]');
+    await p.fill('#loopAscent','75');
+    let ascent=25;
+    await p.route('**/v2/directions/**',r=>{
+      const [[x,y]]=r.request().postDataJSON().coordinates;
+      const coordinates=[[x,y,100],[x+0.02,y,100+ascent],[x+0.02,y+0.02,100],[x,y+0.02,100],[x,y,100]];
+      ascent+=25;
+      return r.fulfill({json:{features:[{geometry:{coordinates}}]}});
+    });
+    await p.click('#smartFind');
+    await p.waitForSelector('#smartResults button');
+    assert.match(await p.locator('#smartResults button').first().innerText(),/0 m respecto al objetivo/);
+    await checkWidth();
+    await p.click('#smartCancel');
     await p.click('#btnAnalyzeCreated');
     await p.waitForSelector('#vistaAnalizar');
     const fallback = await browser.newPage({serviceWorkers:'block'});

@@ -35,7 +35,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="css/style.css?v=40">
+  <link rel="stylesheet" href="css/style.css?v=41">
 </head>
 
 <body class="bg-gray-100 text-gray-800 min-h-screen flex flex-col">
@@ -434,15 +434,29 @@
                   <option value="180">Sur</option><option value="270">Oeste</option>
                 </select></label>
               </div>
-              <p>Desde A. Distancia y orientación aproximadas. Elige una propuesta antes de sustituir la ruta.</p>
+              <label>Desnivel positivo objetivo (m)
+                <input id="loopAscent" type="number" min="0" step="1" placeholder="Opcional">
+              </label>
+              <p>Desde A. Se ordenan hasta tres circulares por distancia, orientación y desnivel aproximados.</p>
             </div>
             <div id="places" hidden>
-              <label>A menos de 400 m del recorrido<select id="poiType">
-                <option value="water">Fuentes de agua potable</option><option value="food">Cafés y restaurantes</option>
-                <option value="bike">Talleres y tiendas de bici</option><option value="nature">Miradores, cumbres y cascadas</option>
-                <option value="rail">Estaciones de tren</option><option value="parking">Aparcamientos</option>
-                <option value="sleep">Alojamiento y refugios</option><option value="sights">Monumentos y museos</option>
+              <label>Buscar en<select id="poiScope">
+                <option value="route">Todo el recorrido</option><option value="start">Inicio</option>
+                <option value="end">Destino</option><option value="map">Mapa visible</option>
               </select></label>
+              <div class="smart-pair">
+                <label id="poiRadiusLabel">Radio<select id="poiRadius">
+                  <option value="250">250 m</option><option value="400" selected>400 m</option>
+                  <option value="500">500 m</option><option value="1000">1 km</option>
+                  <option value="2000">2 km</option><option value="5000">5 km</option>
+                </select></label>
+                <label>Ordenar por<select id="poiOrder">
+                  <option value="km">Km de paso</option><option value="near">Cercanía a la zona</option>
+                  <option value="offset">Distancia al trazado</option>
+                </select></label>
+              </div>
+              <fieldset><legend>Categorías</legend><div id="poiTypes"></div></fieldset>
+              <p>Las distancias al trazado son en línea recta. Comprueba el acceso y la potabilidad sobre el terreno.</p>
             </div>
             <details id="avoidPanel">
               <summary>Restricciones y preferencias</summary>
@@ -454,6 +468,7 @@
               <p>Se aplican a nuevos cálculos por vías. Los tres últimos filtros descartan propuestas con tramos identificados en el mapa. Puede haber zonas sin datos.</p>
             </details>
             <button id="smartFind">Buscar alternativas</button>
+            <button id="smartStop" hidden>Cancelar búsqueda</button>
             <p id="smartStatus" role="status"></p>
             <div id="smartResults"></div>
             <div class="smart-pair" id="smartActions" hidden>
@@ -688,9 +703,10 @@
   <!-- App Logic (Cache-busted) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
-  <script src="js/app.js?v=40"></script>
-  <script src="js/route-replay.js?v=40"></script>
-  <script src="js/track-creator.js?v=40"></script>
-  <script src="js/smart.js?v=40"></script>
+  <script src="js/app.js?v=41"></script>
+  <script src="js/route-replay.js?v=41"></script>
+  <script src="js/track-creator.js?v=41"></script>
+  <script src="js/places.js?v=41"></script>
+  <script src="js/smart.js?v=41"></script>
 </body>
 </html>

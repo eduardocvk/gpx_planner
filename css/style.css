@@ -2290,3 +2290,17 @@ body:has(#vistaAnalizar:not(.hidden)) > footer { display: none; }
 #smartResults button[aria-pressed=true] { border-color:#1563ce; background:#edf5ff; color:#164997; }
 #smartPlan #avoidPanel { font-size:12px; padding-block:4px; }
 #smartStatus:empty { display:none; }
+#poiTypes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; }
+#smartPlan #poiTypes label { display:flex; align-items:center; margin:0; padding:6px; border:1px solid #dce5dd; border-radius:8px; font-size:12px; overflow-wrap:anywhere; }
+#poiTypes label:has(:checked) { background:#e2f5ea; color:#105a40; }
+#smartPlan #poiTypes input { width:15px; height:15px; flex:none; }
+#smartPlan fieldset { min-width:0; }
+#smartPlan #smartResults button { padding:9px; }
+#smartResults small { display:block; font-size:12px; font-weight:500; line-height:1.5; margin-top:4px; }
+#smartStop { width:100%; background:#edf3ef; }
+#smartPlan { min-width:0; contain:inline-size; }
+#smartPlan .smart-pair > button { overflow-wrap:anywhere; }
+@media (max-width:900px) {
+  #planPanel, #planPanel .planner-sidebar-content { min-width:0; max-width:100%; }
+  #creatorSurfaceStatus { flex:1 1 120px; min-width:0; overflow-wrap:anywhere; }
+}
