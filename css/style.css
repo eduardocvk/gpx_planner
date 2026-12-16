@@ -334,19 +334,18 @@ body {
 .creator-action-icon:active:not(:disabled) { transform: scale(0.95); }
 .creator-action-icon:disabled { opacity: 0.4; cursor: not-allowed; }
 
-.fountain-map-marker {
-  width: 28px;
-  height: 28px;
-  border: 2px solid #fff;
-  border-radius: 9999px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #0284c7;
-  color: #fff;
-  font-size: 15px;
-  box-shadow: 0 2px 7px rgba(15, 23, 42, 0.35);
+.fountain-pin svg {
+  width: 17px;
+  height: 21px;
+  margin: 3px auto;
+  display: block;
+  filter: drop-shadow(0 1px 2px #12385480);
 }
+.fountain-status { pointer-events:none; }
+#creatorFountainStatus { top:auto; bottom:42px; }
+#vistaCrear .planner-map-stage:has(.leaflet-control-layers-expanded) .creator-actions,
+#vistaCrear .planner-map-stage:has(.leaflet-control-layers-expanded) .analyzer-location-control,
+:is(#vistaCrear,#vistaAnalizar):has(.leaflet-control-layers-expanded) .fountain-status { visibility:hidden; }
 
 @media (max-width: 640px) {
   .creator-name-actions { min-width: 100%; flex-basis: 100%; }
@@ -2338,8 +2337,7 @@ body:has(#vistaAnalizar:not(.hidden)) > footer { display: none; }
   #vistaCrear .creator-action-btn { padding:6px; min-width:30px; }
   #vistaCrear #creatorSaveStatus { max-width:calc(100% - 120px); }
   #vistaCrear .leaflet-control-layers-expanded { max-width:calc(100vw - 24px); }
-  #vistaCrear .planner-map-stage:has(.leaflet-control-layers-expanded) .creator-actions,
-  #vistaCrear .planner-map-stage:has(.leaflet-control-layers-expanded) .analyzer-location-control { visibility:hidden; }
+
 }
 @media (max-width:440px) {
   #togglePlan { font-size:0; width:40px; gap:0; }
@@ -2518,4 +2516,31 @@ body:has(#vistaAnalizar:not(.hidden)) > footer { display: none; }
   .app-header-inner .planner-stats .w-px { display:none; }
   .app-header-inner #toggleProfile { width:30px; }
   .app-nav .app-nav-button:not(.hidden), .app-nav #btnInstall:not([hidden]) { width:31px; }
+}
+
+@media (max-width:900px) {
+  :is(#vistaCrear,#vistaAnalizar) .leaflet-control-layers-toggle {
+    width:32px; height:32px; background-size:19px 19px;
+  }
+  :is(#vistaCrear,#vistaAnalizar) .leaflet-control-zoom a {
+    width:32px; height:32px; line-height:32px; font-size:19px;
+  }
+  :is(#vistaCrear,#vistaAnalizar) .analyzer-location-btn {
+    width:32px; height:32px; min-height:32px; padding:0; border-radius:10px;
+  }
+  :is(#vistaCrear,#vistaAnalizar) .analyzer-location-btn svg { width:16px; height:16px; }
+  :is(#vistaCrear,#vistaAnalizar) .analyzer-location-control { gap:5px; }
+  #vistaAnalizar .analyzer-location-control { top:84px; left:12px; }
+  #vistaCrear .analyzer-location-control { top:51px; right:10px; }
+  #vistaCrear .leaflet-top.leaflet-left { top:40px; }
+  #vistaCrear #togglePlan { width:32px; min-height:32px; height:32px; padding:0; gap:0; font-size:0; border-radius:10px; }
+  #togglePlan span { font-size:0; }
+  #togglePlan span::after, #togglePlan[aria-expanded=true] span::after {
+    content:''; display:block; width:9px; height:9px;
+    border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(2px) rotate(225deg);
+  }
+  #togglePlan[aria-expanded=true] span::after { transform:translateY(-2px) rotate(45deg); }
+  #vistaCrear .creator-actions { padding:2px; }
+  #vistaCrear .creator-action-btn { min-height:30px; min-width:30px; padding:5px; }
+  .fountain-status { font-size:11px; padding:5px 8px; text-align:center; }
 }

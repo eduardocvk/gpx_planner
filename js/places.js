@@ -148,6 +148,13 @@ async function poiBox(box,types,ids,signal) {
 async function searchPois(points,{types=['water'],radius=400,scope='route',bounds,signal,progress}={}) {
   const zone=scope==='start' ? points.slice(0,1) : scope==='end' ? points.slice(-1) : points;
   const boxes=poiBoxes(zone,radius,bounds);
+  // Share water queries across GPX rounding and small route edits.
+  // Expand only the fetch area; distance filtering still uses the original track.
+  if (!bounds && types.length===1 && types[0]==='water') {
+    for (const box of boxes) {
+      for (let i=0;i<4;i++) box[i]=(i<2 ? Math.floor : Math.ceil)(box[i]*1000)/1000;
+    }
+  }
   // HeiGIT accepts at most five category IDs per request.
   const ids=types.flatMap(t=>poiIds[t]);
   const groups=[];

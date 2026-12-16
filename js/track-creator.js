@@ -32,8 +32,7 @@ const creator = {
 };
 let creatorSurfaceTimer = null;
 let creatorSurfaceController;
-let creatorFountainsTimer = null;
-let creatorFountainsRequestId = 0;
+const fountainJobs = new WeakMap();
 
 // =============================================
 // 1. INITIALIZATION
@@ -66,7 +65,9 @@ function initCreator() {
     scheduleCreatorFountains(getAllFlatPoints(), true);
   });
   creator.map.on('overlayremove', event => {
-    if (event.layer === creator.fountainsLayer) creator.fountainsVisible = false;
+    if (event.layer !== creator.fountainsLayer) return;
+    creator.fountainsVisible = false;
+    scheduleCreatorFountains(null);
   });
 
   // Init chart
@@ -1291,59 +1292,87 @@ function sampleCreatorRoute(rawPoints, maxSamples = 24) {
   return samples;
 }
 
-async function fetchCreatorFountains(rawPoints) {
-  const {items,failed,limited}=await searchPois(rawPoints);
-  if (!items.length && (failed || limited)) throw new Error('Búsqueda incompleta');
+async function fetchCreatorFountains(rawPoints, {signal, progress, onIncomplete} = {}) {
+  const {items, failed, limited} = await searchPois(rawPoints, {signal, progress});
+  if (failed || limited) {
+    if (!items.length) throw new Error('Búsqueda incompleta');
+    onIncomplete?.();
+  }
   return items;
 }
 
 function renderFountainsOnLayer(layer, items) {
-  if (!layer) return;
-  layer.clearLayers();
   const icon = L.divIcon({
-    className: '',
-    html: '<span class="fountain-map-marker" aria-hidden="true">🚰</span>',
+    className: 'fountain-pin',
+    html: '<svg aria-hidden="true" viewBox="0 0 18 22" fill="#007ac3" stroke="white" stroke-width="1.8"><path d="M9 1.5C7 5 2 10 2 14a7 7 0 0 0 14 0c0-4-5-9-7-12.5Z"/><path d="M5.5 14q0 3 3 3.5" fill="none" stroke-linecap="round"/></svg>',
     iconSize: [28, 28],
     iconAnchor: [14, 14]
   });
   items.forEach(item => {
-    const name = item.name ? escapeCreatorHtml(item.name) : 'Fuente de agua potable';
-    L.marker([item.lat, item.lon], { icon })
-      .bindTooltip(`<strong>${name}</strong><br><span>Registrada en OpenStreetMap</span>`)
+    const name = escapeCreatorHtml(item.name || 'Fuente de agua potable');
+    const distance = Math.round(item.offset);
+    L.marker([item.lat, item.lon], { icon, title: item.name || 'Fuente de agua potable' })
+      .bindTooltip(`<strong>${name}</strong><br>Km ${item.pass.toFixed(1)} · a ${distance} m del trazado<br>OpenStreetMap · distancia en línea recta`)
       .addTo(layer);
   });
 }
 
-function renderCreatorFountains(items) {
-  renderFountainsOnLayer(creator.fountainsLayer, items);
+function updateFountainLayer(layer, points, statusId, delay = 0) {
+  if (!layer) return;
+  fountainJobs.get(layer)?.abort();
+  layer.clearLayers();
+  const status = document.getElementById(statusId);
+  status.textContent = '';
+  if (!points) return;
+
+  const job = new AbortController();
+  fountainJobs.set(layer, job);
+  const {signal} = job;
+  let timer;
+  signal.addEventListener('abort', () => clearTimeout(timer), {once:true});
+  function finish(message) {
+    status.textContent = message;
+    timer = setTimeout(() => { status.textContent = ''; }, 5000);
+  }
+  if (points.length < 2) {
+    if (!delay) finish('Crea una ruta para buscar fuentes.');
+    return;
+  }
+  const shown = new Set();
+  function draw(items) {
+    const added = items.filter(item => !shown.has(item.id));
+    if (added.length) renderFountainsOnLayer(layer, added);
+    added.forEach(item => shown.add(item.id));
+  }
+  timer = setTimeout(async () => {
+    status.textContent = 'Buscando fuentes a menos de 400 m…';
+    let incomplete = false;
+    try {
+      const items = await fetchCreatorFountains(points, {
+        signal,
+        onIncomplete: () => { incomplete = true; },
+        progress(items, done, total) {
+          if (signal.aborted) return;
+          draw(items);
+          status.textContent = `Fuentes: ${shown.size} · Zonas: ${done}/${total}`;
+        }
+      });
+      if (signal.aborted) return;
+      draw(items);
+      const count = items.length;
+      finish(count ? `${count} ${count === 1 ? 'fuente' : 'fuentes'} a menos de 400 m${incomplete ? ' · resultados parciales' : ''}`
+        : 'Sin fuentes registradas a menos de 400 m.');
+    } catch (error) {
+      if (signal.aborted) return;
+      console.warn('Fountain search error:', error);
+      finish('Consulta incompleta. Reactiva la capa para reintentar.');
+    }
+  }, delay);
 }
 
 function scheduleCreatorFountains(rawPoints, immediate = false) {
-  clearTimeout(creatorFountainsTimer);
-  const requestId = ++creatorFountainsRequestId;
-  creator.fountainsLayer?.clearLayers();
-  if (!creator.fountainsVisible) return;
-  if (!rawPoints || rawPoints.length < 2) {
-    creator.fountainsLayer?.clearLayers();
-    if (immediate) showCreatorNotice('Crea una ruta para buscar fuentes cercanas.', 'info');
-    return;
-  }
-  const snapshot = rawPoints.map(point => [...point]);
-  creatorFountainsTimer = setTimeout(async () => {
-    showCreatorNotice('Buscando fuentes junto al recorrido…', 'info');
-    try {
-      const items = await fetchCreatorFountains(snapshot);
-      if (requestId !== creatorFountainsRequestId || !creator.fountainsVisible) return;
-      renderCreatorFountains(items);
-      showCreatorNotice(items.length
-        ? `${items.length} ${items.length === 1 ? 'fuente encontrada' : 'fuentes encontradas'} junto al recorrido.`
-        : 'No hay fuentes de agua potable registradas junto al recorrido.', 'info');
-    } catch (error) {
-      if (requestId !== creatorFountainsRequestId) return;
-      console.warn('Creator fountain search error:', error);
-      showCreatorNotice('No se pudieron consultar las fuentes. Desactiva y activa la capa para reintentar.', 'warning');
-    }
-  }, immediate ? 0 : 1600);
+  const points = creator.fountainsVisible && rawPoints?.map(([lat, lon]) => [lat, lon]);
+  updateFountainLayer(creator.fountainsLayer, points, 'creatorFountainStatus', immediate ? 0 : 800);
 }
 
 function getWaypointRole(index) {

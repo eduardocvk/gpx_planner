@@ -22,8 +22,32 @@ function setup(respond) {
   }
   vm.runInContext(haversine.slice(0, haversine.indexOf('\n}') + 2), context);
   vm.runInContext(source.slice(source.indexOf('async function fetchCreatorFountains('), source.indexOf('function renderFountainsOnLayer(')), context);
-  return { fetch: points => context.fetchCreatorFountains(points), queries, cache };
+  return { fetch: (...args) => context.fetchCreatorFountains(...args), queries, cache };
 }
+test('water results arrive before the last zone and cancellation stops extra queries', async () => {
+  const app = setup(() => ({ elements: [{type:'node',id:1,lat:40,lon:-3}] }));
+  const controller = new AbortController();
+  await assert.rejects(app.fetch([[40,-3],[40.2,-3]], {
+    signal: controller.signal,
+    progress(items, done, total) {
+      assert.equal(items.length, 1);
+      assert.ok(done < total);
+      controller.abort();
+    }
+  }), { name: 'AbortError' });
+  assert.equal(app.queries.length, 1);
+});
+test('GPX rounding reuses water zones and still filters at 400 metres', async () => {
+  const app = setup(() => ({ elements: [
+    {type:'node',id:1,lat:40.01,lon:-3},
+    {type:'node',id:2,lat:40.01,lon:-3.005}
+  ] }));
+  const route = [[40.01000001,-3],[40.02,-3]];
+  assert.equal((await app.fetch(route)).length, 1);
+  const count = app.queries.length;
+  assert.equal((await app.fetch([[40.01,-3],[40.02,-3]])).length, 1);
+  assert.equal(app.queries.length, count);
+});
 test('requests coordinates and accepts nodes and area centres, deduplicated across batches', async () => {
   const app = setup(() => ({ elements: [
     { type: 'node', id: 1, lat: 40, lon: -3, tags: { name: 'Fuente' } },
