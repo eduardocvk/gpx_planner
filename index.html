@@ -35,7 +35,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="css/style.css?v=45">
+  <link rel="stylesheet" href="css/style.css?v=46">
 </head>
 
 <body class="bg-gray-100 text-gray-800 min-h-screen flex flex-col">
@@ -56,14 +56,14 @@
         </h1>
       </div>
       <nav class="app-nav">
-        <button id="tabHistorial" class="app-nav-button is-active">
-          Mis Tracks
+        <button id="tabHistorial" aria-label="Mis Tracks" title="Mis Tracks" class="app-nav-button is-active">
+          <svg class="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></svg><span>Mis Tracks</span>
         </button>
-        <button id="tabCrear" class="app-nav-button">
-          ✏️ Crear
+        <button id="tabCrear" aria-label="Crear" title="Crear" class="app-nav-button">
+          <svg class="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4M13 21h8"/></svg><span>✏️ Crear</span>
         </button>
-        <button id="tabAnalizar" class="hidden app-nav-button">
-          Analizar
+        <button id="tabAnalizar" aria-label="Analizar" title="Analizar" class="hidden app-nav-button">
+          <svg class="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M6 15l4-6 4 4 6-9"/></svg><span>Analizar</span>
         </button>
         <button id="btnInstall" type="button" class="app-nav-button" hidden
                 title="Instalar GPX Planner" aria-label="Instalar GPX Planner">
@@ -226,7 +226,9 @@
         </div>
         <div id="surfaceBar" class="surface-bar" aria-label="Distribución de superficie"></div>
         <div id="surfaceLegend" class="surface-legend"></div>
-        <button type="button" id="retrySurface" hidden class="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">Volver a consultar</button>
+        <button type="button" id="retrySurface" aria-label="Volver a consultar la superficie" title="Volver a consultar la superficie" class="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
+          <svg class="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6"/></svg><span>Volver a consultar</span>
+        </button>
       </section>
 
       </div>
@@ -392,8 +394,9 @@
           </div>
 
           <!-- Location Search -->
-          <div class="relative w-full sm:w-56">
+          <div class="planner-search relative w-full sm:w-56">
             <label for="locationSearch" class="block text-xs font-bold text-gray-500 uppercase mb-1 tracking-wider">🔍 Buscar y añadir un lugar</label>
+            <svg class="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></svg>
             <div class="relative flex items-center">
               <input type="text" id="locationSearch" placeholder="Dirección, localidad o lugar..."
                 autocomplete="off"
@@ -585,7 +588,7 @@
           <p class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Puntos</p>
           <p id="creatorPoints" class="font-extrabold text-base sm:text-lg text-amber-600">0</p>
         </div>
-        <button id="toggleProfile" aria-expanded="false" aria-controls="chartCrear">Perfil <span>⌃</span></button>
+        <button id="toggleProfile" aria-label="Perfil del recorrido" title="Perfil del recorrido" aria-expanded="false" aria-controls="chartCrear"><svg class="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 19 9 6l4 7 3-5 6 11zM7 10l2 2 2-2"/></svg><b>Perfil</b> <span>⌃</span></button>
       </div>
       <!-- Live Elevation Chart (Below Stats, Full Width) -->
       <div class="planner-profile glass-card p-2 rounded-xl shadow-sm card-hover relative">
@@ -707,11 +710,11 @@
   <!-- App Logic (Cache-busted) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
-  <script src="js/surface.js?v=45"></script>
-  <script src="js/app.js?v=45"></script>
-  <script src="js/route-replay.js?v=45"></script>
-  <script src="js/track-creator.js?v=45"></script>
-  <script src="js/places.js?v=45"></script>
-  <script src="js/smart.js?v=45"></script>
+  <script src="js/surface.js?v=46"></script>
+  <script src="js/app.js?v=46"></script>
+  <script src="js/route-replay.js?v=46"></script>
+  <script src="js/track-creator.js?v=46"></script>
+  <script src="js/places.js?v=46"></script>
+  <script src="js/smart.js?v=46"></script>
 </body>
 </html>
