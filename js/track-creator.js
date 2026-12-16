@@ -31,7 +31,7 @@ const creator = {
   isRouting: false                // Prevent double-clicks while routing
 };
 let creatorSurfaceTimer = null;
-let creatorSurfaceRequestId = 0;
+let creatorSurfaceController;
 let creatorFountainsTimer = null;
 let creatorFountainsRequestId = 0;
 
@@ -520,7 +520,8 @@ async function enrichElevations(points, forceRefresh = false) {
 async function fetchRoute(from, to) {
   const criteria = creator.criteria || {};
   const filters = criteria.avoidDirt || criteria.avoidMajor || criteria.avoidSteep;
-  const body = { coordinates:[[from.lng,from.lat],[to.lng,to.lat]], elevation:true };
+  const body = { coordinates:[[from.lng,from.lat],[to.lng,to.lat]], elevation:true,
+    extra_info:['surface','waytype'] };
   if (Object.values(criteria).some(Boolean)) configureDirections(body, criteria, filters);
   const routes = await requestDirections(body);
   const route = filters ? routes.find(r => matchesCriteria(r,criteria)) : routes[0];
@@ -560,6 +561,7 @@ async function requestDirections(body) {
     const coords = feature?.geometry?.coordinates;
     if (!Array.isArray(coords) || coords.length < 2 ||
         !coords.every(c => Number.isFinite(c?.[0]) && Number.isFinite(c?.[1]))) continue;
+    rememberSurfaceEdges(coords, feature.properties?.extras);
     routes.push({
       hasElevation: coords.every(c=>Number.isFinite(c[2])),
       points: coords.map(([lon,lat,ele]) => [lat,lon,Number.isFinite(ele) ? Math.round(ele) : 0]),
@@ -1229,12 +1231,12 @@ function analyzeCreatedTrack() {
 
 function scheduleCreatorSurfaceAnalysis(rawPoints) {
   clearTimeout(creatorSurfaceTimer);
-  const requestId = ++creatorSurfaceRequestId;
+  creatorSurfaceController?.abort();
+  const controller = creatorSurfaceController = new AbortController();
   creator.surfaceSummary = null;
   const section = document.getElementById('creatorSurfaceSection');
   if (!rawPoints || rawPoints.length < 2) {
     section?.classList.add('hidden');
-    creatorSurfaceRequestId++;
     return;
   }
 
@@ -1251,18 +1253,15 @@ function scheduleCreatorSurfaceAnalysis(rawPoints) {
     });
     renderSurfaceSummary(null, 'Actualizando…', 'creator');
     try {
-      const summary = await getRouteSurfaceSummary(points);
-      if (requestId === creatorSurfaceRequestId) {
-        creator.surfaceSummary = summary;
-        renderSurfaceSummary(summary, 'Estimación OSM', 'creator');
-      }
+      const summary = await getRouteSurfaceSummary(points, controller.signal);
+      if (controller.signal.aborted) return;
+      if (usableSurface(summary) && !summary.partial) creator.surfaceSummary = summary;
+      renderSurfaceSummary(summary, surfaceMessage(summary), 'creator');
     } catch (error) {
-      if (requestId !== creatorSurfaceRequestId) return;
+      if (controller.signal.aborted) return;
       console.warn('Creator surface analysis error:', error);
-      renderSurfaceSummary({
-        asphalt: { km: 0, percentage: 0 }, track: { km: 0, percentage: 0 },
-        trail: { km: 0, percentage: 0 }, unknown: { km: distance, percentage: 100 }
-      }, 'Sin datos OSM', 'creator');
+      renderSurfaceSummary(surfaceSummary({asphalt:0,track:0,trail:0,unknown:distance}),
+        'Servicio de superficies no disponible', 'creator');
     }
   }, 1400);
 }
