@@ -593,12 +593,16 @@ function renderSurfaceSummary(summary, message = '', target = 'surface') {
   const legend = document.getElementById(`${prefix}Legend`);
   if (!section || !status || !bar || !legend) return;
   section.classList.remove('hidden');
-  status.className = 'context-help';
-  status.textContent = '?';
-  status.tabIndex = 0;
-  status.setAttribute('role', 'img');
-  status.setAttribute('aria-label', message || 'Información sobre la estimación');
-  status.dataset.tooltip = message || 'Información sobre la estimación';
+  if (target === 'creator') {
+    status.className = 'context-help';
+    status.textContent = '?';
+    status.tabIndex = 0;
+    status.setAttribute('role', 'img');
+    status.setAttribute('aria-label', message || 'Información sobre la estimación');
+    status.dataset.tooltip = message || 'Información sobre la estimación';
+  } else {
+    status.textContent = message;
+  }
 
   if (!summary) {
     bar.innerHTML = '<span class="surface-loading"></span>';
@@ -872,6 +876,7 @@ function clearClimbMapLayers() {
 
 function focusClimb(climb) {
   if (!climb || !parsedData || !map || !chart) return;
+  showAnalysisPanel('routeProfile');
   const maxDistance = parsedData.puntos[parsedData.puntos.length - 1].distance || 1;
   const padding = Math.min(0.3, climb.distance * 0.15);
   const start = Math.max(0, ((climb.startDistance - padding) / maxDistance) * 100);
@@ -888,10 +893,10 @@ function focusClimb(climb) {
       weight: 7,
       opacity: 0.95
     }).addTo(map);
-    map.fitBounds(activeClimbLayer.getBounds(), { padding: [35, 35] });
+    map.fitBounds(activeClimbLayer.getBounds(), analysisPadding());
   }
   updateMarkerFromChart(climb.endDistance, climb.averageSlope);
-  document.getElementById('profileCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  document.getElementById('analyzerDetails').focus({preventScroll:true});
 }
 
 function renderDetectedClimbs(climbs) {
@@ -1017,13 +1022,20 @@ function initMap() {
   });
 }
 
+function analysisPadding() {
+  const edge = window.innerWidth < 640 ? 24 : 42;
+  const dock = document.getElementById('analysisDock').offsetHeight;
+  const bottom = Math.min(dock + 42, Math.max(edge, map.getSize().y - edge - 85));
+  return { paddingTopLeft:[edge, edge], paddingBottomRight:[edge, bottom] };
+}
+
 function fitAnalyzedRoute() {
   if (!map || !mapPolyline) return;
   const bounds = mapPolyline.getBounds();
   if (!bounds?.isValid()) return;
   map.invalidateSize();
   map.fitBounds(bounds, {
-    padding: window.innerWidth < 640 ? [28, 28] : [52, 52],
+    ...analysisPadding(),
     maxZoom: 16,
     animate: false
   });
@@ -1070,25 +1082,27 @@ function updateMap(points) {
   refreshAnalyzedFountains();
 }
 
-function setAnalyzerDetailsHeight(height) {
-  const view = document.getElementById('vistaAnalizar');
-  const button = document.getElementById('btnAnalyzerDetails');
+function showAnalysisPanel(id = null) {
+  const panel = document.getElementById('analysisPanel');
   const details = document.getElementById('analyzerDetails');
-  if (!view || !button || !details || !view.clientHeight) return;
-  const minimum = button.offsetHeight;
-  const maximum = Math.max(minimum, view.clientHeight - 120);
-  const nextHeight = Math.max(minimum, Math.min(maximum, height));
-  view.style.setProperty('--details-height', nextHeight + 'px');
-  const expanded = nextHeight > minimum + 1;
-  details.classList.toggle('hidden', !expanded);
-  button.setAttribute('aria-expanded', String(expanded));
-  button.querySelector('b').textContent = expanded ? 'Arrastra para ajustar los detalles' : 'Ver detalles del recorrido';
+  if (document.body.classList.contains('profile-modal-open')) toggleChartFullscreen(false);
+  for (const button of document.querySelectorAll('#analysisDock .route-tools button')) {
+    const section = document.getElementById(button.getAttribute('aria-controls'));
+    const active = section.id === id;
+    section.hidden = !active;
+    button.setAttribute('aria-expanded', String(active));
+    if (active) details.setAttribute('aria-label', button.textContent.trim());
+  }
+  panel.hidden = !id;
+  details.scrollTop = 0;
+  if (id === 'routeProfile') chart?.resize();
+  else clearProfileMapMarker();
 }
 
-function setAnalyzerDetails(expanded) {
-  const view = document.getElementById('vistaAnalizar');
-  const button = document.getElementById('btnAnalyzerDetails');
-  setAnalyzerDetailsHeight(expanded ? view.clientHeight * 0.5 : button.offsetHeight);
+function closeAnalysisPanel() {
+  const active = document.querySelector('#analysisDock .route-tools [aria-expanded="true"]');
+  showAnalysisPanel();
+  active?.focus({preventScroll:true});
 }
 
 async function refreshAnalyzedFountains(showFeedback = false) {
@@ -1424,7 +1438,7 @@ function renderChart() {
   // coloured independently using the slope stored in the third dimension.
   chart.setOption({
     animationDuration: 350,
-    grid: { left: 52, right: 22, bottom: 58, top: 18, containLabel: false },
+    grid: { left: 46, right: 38, bottom: 58, top: 18, containLabel: false },
     tooltip: {
       trigger: 'axis',
       confine: true,
@@ -1566,6 +1580,7 @@ function processAndDisplay(gpxText, name, sourceTrack = null) {
     currentAnalyzedTrack = sourceTrack;
     if (name) fileName = name;
     if (typeof resetRouteReplayShare === 'function') resetRouteReplayShare();
+    showAnalysisPanel();
     switchToTab('analizar');
 
     // Update stats UI
@@ -2376,50 +2391,21 @@ document.addEventListener('DOMContentLoaded', () => {
       loadHistory();
     });
 
-  // Continuous split-panel resizing, with pointer capture for mouse and touch.
-  const detailsHandle = document.getElementById('btnAnalyzerDetails');
   const analyzerView = document.getElementById('vistaAnalizar');
-  const drawer = analyzerView.querySelector('.analyzer-drawer');
-  let drag = null;
-  let suppressClickUntil = 0;
-  detailsHandle.addEventListener('click', () => {
-    if (performance.now() < suppressClickUntil) return;
-    setAnalyzerDetails(detailsHandle.getAttribute('aria-expanded') !== 'true');
-  });
-  detailsHandle.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !event.isPrimary) return;
-    drag = { id: event.pointerId, y: event.clientY, height: drawer.getBoundingClientRect().height, moved: false };
-    detailsHandle.setPointerCapture(event.pointerId);
-  });
-  detailsHandle.addEventListener('pointermove', event => {
-    if (!drag || event.pointerId !== drag.id) return;
-    if (Math.abs(event.clientY - drag.y) > 3) drag.moved = true;
-    if (drag.moved) setAnalyzerDetailsHeight(drag.height + drag.y - event.clientY);
-  });
-  const finishDrag = event => {
-    if (!drag || event.pointerId !== drag.id) return;
-    if (drag.moved) suppressClickUntil = performance.now() + 350;
-    drag = null;
-  };
-  detailsHandle.addEventListener('pointerup', finishDrag);
-  detailsHandle.addEventListener('pointercancel', finishDrag);
-  detailsHandle.addEventListener('lostpointercapture', finishDrag);
-  detailsHandle.addEventListener('keydown', event => {
-    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const current = drawer.getBoundingClientRect().height;
-    const height = event.key === 'Home' ? detailsHandle.offsetHeight
-      : event.key === 'End' ? analyzerView.clientHeight - 120
-      : current + (event.key === 'ArrowUp' ? 32 : -32);
-    setAnalyzerDetailsHeight(height);
-  });
+  for (const button of analyzerView.querySelectorAll('.route-tools button')) {
+    button.addEventListener('click', () => {
+      const open = button.getAttribute('aria-expanded') === 'true';
+      showAnalysisPanel(open ? null : button.getAttribute('aria-controls'));
+    });
+  }
+  document.getElementById('closeAnalysisPanel').addEventListener('click', closeAnalysisPanel);
   const analyzerResizeObserver = new ResizeObserver(() => {
     if (analyzerView.classList.contains('hidden')) return;
     if (map) map.invalidateSize({ pan: false });
     if (chart) chart.resize();
   });
   analyzerResizeObserver.observe(analyzerView.querySelector('.analyzer-map-stage'));
-  analyzerResizeObserver.observe(document.getElementById('analyzerDetails'));
+  analyzerResizeObserver.observe(document.getElementById('chartContainer'));
 
   // File input
   document.getElementById('gpxFile').addEventListener('change', handleFileSelect);
@@ -2434,6 +2420,11 @@ document.addEventListener('DOMContentLoaded', () => {
   if (resetChartZoomBtn) resetChartZoomBtn.addEventListener('click', resetChartZoom);
   if (toggleChartFullscreenBtn) toggleChartFullscreenBtn.addEventListener('click', () => toggleChartFullscreen());
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !analyzerView.classList.contains('hidden') &&
+        document.getElementById('analyzerMenu').classList.contains('hidden') &&
+        !document.body.classList.contains('profile-modal-open') &&
+        !document.getElementById('analysisPanel').hidden &&
+        !document.querySelector('[role="dialog"]:not(.hidden)')) closeAnalysisPanel();
     if (e.key === 'Escape') closeAnalyzerMenu();
     if (e.key === 'Escape' && !document.getElementById('trackCompareModal')?.classList.contains('hidden')) closeTrackComparison();
     if (e.key === 'Escape' && document.getElementById('profileCard')?.classList.contains('profile-expanded')) {

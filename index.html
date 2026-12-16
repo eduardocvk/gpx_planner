@@ -35,7 +35,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="css/style.css?v=42">
+  <link rel="stylesheet" href="css/style.css?v=43">
 </head>
 
 <body class="bg-gray-100 text-gray-800 min-h-screen flex flex-col">
@@ -110,13 +110,11 @@
           </div>
         </div>
 
-      <div class="analyzer-drawer">
-        <button id="btnAnalyzerDetails" type="button" class="analyzer-details-handle" aria-expanded="false" aria-controls="analyzerDetails" title="Arrastra para ajustar la altura. Usa las flechas arriba y abajo con el teclado."><span aria-hidden="true"></span><b>Ver detalles del recorrido</b></button>
-        <div id="analyzerDetails" role="region" aria-label="Detalles del recorrido" tabindex="0" class="hidden space-y-3 md:space-y-4">
+      <div id="analysisDock">
       <!-- Track Stats -->
-      <div id="statusContainer" class="hidden glass-card p-4 rounded-xl shadow-sm border-l-4 border-blue-500 fade-in">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-3 min-w-0">
+      <div id="statusContainer" class="hidden">
+        <div class="route-overview">
+          <div class="route-heading">
             <h2 id="trackName" class="font-black text-gray-900 text-lg"></h2>
             <div id="saveStatus" class="text-xs font-bold" role="status" aria-live="polite"></div>
             <div class="analyzer-actions">
@@ -136,7 +134,7 @@
               </div>
             </div>
           </div>
-          <div class="grid grid-cols-2 md:grid-cols-5 gap-3 md:gap-6">
+          <div class="route-numbers">
             <div class="text-center">
               <p class="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Distancia</p>
               <p id="valDist" class="font-extrabold text-lg text-blue-600 stat-value">-</p>
@@ -159,9 +157,22 @@
             </div>
           </div>
         </div>
+        <div class="route-tools" role="group" aria-label="Detalles del recorrido">
+          <button type="button" aria-expanded="false" aria-controls="routeProfile">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M6 15l4-6 4 4 6-9"/></svg>Perfil
+          </button>
+          <button type="button" aria-expanded="false" aria-controls="routeSurface">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>Superficie
+          </button>
+          <button type="button" aria-expanded="false" aria-controls="routeClimbs">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 19 7-12 4 7 4-10 6 15z"/></svg>Subidas
+          </button>
+        </div>
       </div>
-
-      <!-- Map + elevation profile -->
+      <div id="analysisPanel" hidden>
+        <button id="closeAnalysisPanel" type="button" aria-label="Cerrar detalles">×</button>
+        <div id="analyzerDetails" role="region" aria-label="Detalles del recorrido" tabindex="0">
+      <div id="routeProfile" hidden>
       <div class="space-y-3 md:space-y-4">
         <div id="profileCard" class="glass-card p-2 rounded-xl shadow-sm card-hover profile-card">
           <div class="profile-toolbar">
@@ -214,6 +225,8 @@
         </div>
       </div>
 
+      </div>
+      <div id="routeSurface" hidden>
       <section id="surfaceSection" class="hidden glass-card p-3 md:p-4 rounded-xl shadow-sm fade-in">
         <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
           <div>
@@ -222,13 +235,14 @@
               <span class="context-help" tabindex="0" role="img" aria-label="Calculada con los datos de vías y superficies de OpenStreetMap" data-tooltip="Calculada con los datos de vías y superficies de OpenStreetMap">?</span>
             </div>
           </div>
-          <div id="surfaceStatus" class="text-xs font-bold text-gray-500"></div>
+          <div id="surfaceStatus" class="text-xs font-bold text-gray-500" role="status"></div>
         </div>
         <div id="surfaceBar" class="surface-bar" aria-label="Distribución de superficie"></div>
         <div id="surfaceLegend" class="surface-legend"></div>
       </section>
 
-      <!-- Detected climbs -->
+      </div>
+      <div id="routeClimbs" hidden>
       <section id="climbsSection" class="hidden glass-card p-3 md:p-4 rounded-xl shadow-sm fade-in">
         <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
           <div>
@@ -241,7 +255,9 @@
         </div>
         <div id="climbsList" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5"></div>
       </section>
+      </div>
         </div>
+      </div>
       </div>
     </section>
 
@@ -703,10 +719,10 @@
   <!-- App Logic (Cache-busted) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
-  <script src="js/app.js?v=42"></script>
-  <script src="js/route-replay.js?v=42"></script>
-  <script src="js/track-creator.js?v=42"></script>
-  <script src="js/places.js?v=42"></script>
-  <script src="js/smart.js?v=42"></script>
+  <script src="js/app.js?v=43"></script>
+  <script src="js/route-replay.js?v=43"></script>
+  <script src="js/track-creator.js?v=43"></script>
+  <script src="js/places.js?v=43"></script>
+  <script src="js/smart.js?v=43"></script>
 </body>
 </html>

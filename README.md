@@ -20,7 +20,7 @@ Analizador de rutas GPX con mapas interactivos y perfiles altimétricos coloread
 - 📱 **PWA instalable** en Android, iOS y escritorio
 - 📶 **Funciona offline** (Service Worker)
 
-El analizador abre el mapa a toda altura. Arrastra el tirador inferior para ajustar libremente el espacio del mapa y de los detalles. Los datos, el perfil, las superficies y las subidas se desplazan dentro del panel sin ocultar el mapa. Con teclado, las flechas arriba y abajo ajustan la altura, Inicio contrae el panel y Fin lo amplía. Pulsar el tirador alterna entre contraído y media pantalla. Guardar ruta está disponible en el menú de opciones (•••).
+El analizador muestra el nombre, la distancia, los desniveles y las altitudes en una tarjeta flotante sobre el mapa. Pulsa Perfil, Superficie o Subidas para abrir cada sección y desplázate dentro del panel. Para cerrarlo, pulsa de nuevo el botón activo, la × o Escape. Al elegir una subida se resalta el tramo en el mapa y se amplía su perfil. Guardar ruta sigue disponible en el menú de opciones (•••).
 
 La capa de fuentes mantiene un corredor de 400 m a lo largo de la ruta. Los datos de OpenStreetMap no garantizan la potabilidad ni el estado actual.
 
