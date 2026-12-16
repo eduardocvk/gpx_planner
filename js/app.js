@@ -958,12 +958,7 @@ function renderDetectedClimbs(climbs) {
 // 3. MAP (Leaflet)
 // =============================================
 
-function initMap() {
-  map = L.map('map', {
-    zoomControl: true,
-    attributionControl: true
-  }).setView([40.4167, -3.7033], 6);
-
+function setupRouteMapLayers(target, fountains) {
   const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>',
     maxZoom: 19
@@ -974,15 +969,25 @@ function initMap() {
     maxZoom: 19
   });
 
-  osmLayer.addTo(map);
+  osmLayer.addTo(target);
+  const layers = { '🗺️ Mapa': osmLayer, '🛰️ Satélite': satLayer };
+  addVectorMap(osmLayer, layers, target);
+  L.control.layers(layers, {
+    '🚰 Fuentes de agua potable': fountains
+  }, { position: 'topright' }).addTo(target);
+}
+
+function initMap() {
+  map = L.map('map', {
+    zoomControl: true,
+    attributionControl: true
+  }).setView([40.4167, -3.7033], 6);
 
   analysisFountainsLayer = L.layerGroup();
-
-  const analysisLayers = { '🗺️ Mapa': osmLayer, '🛰️ Satélite': satLayer };
-  addVectorMap(osmLayer, analysisLayers, map, false);
-  L.control.layers(analysisLayers, {
-    '🚰 Fuentes de agua potable': analysisFountainsLayer
-  }, { position: 'topright' }).addTo(map);
+  // The analyzer starts hidden. Allocate WebGL only once Leaflet has a viewport.
+  const setupLayers = () => setupRouteMapLayers(map, analysisFountainsLayer);
+  if (map.getSize().x && map.getSize().y) setupLayers();
+  else map.once('resize', setupLayers);
 
   map.on('overlayadd', event => {
     if (event.layer !== analysisFountainsLayer) return;

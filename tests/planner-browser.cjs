@@ -180,11 +180,25 @@ server.listen(0,'127.0.0.1',async ()=>{
     await p.selectOption('#poiScope','start');
     const [lat,lon]=await p.evaluate(()=>creator.routeSegments[0][0]);
     await p.route('**/openpoiservice/**',r=>r.fulfill({json:{features:[{
-      geometry:{coordinates:[lon,lat]},properties:{osm_type:1,osm_id:55,category_ids:{564:{}},osm_tags:{name:'Café'}}
+      geometry:{coordinates:[lon,lat]},properties:{osm_type:1,osm_id:55,category_ids:{564:{}},osm_tags:{name:'El Ancla del Lago'}}
     }]}}));
     await p.click('#smartFind');
     await p.waitForSelector('#smartResults button');
-    assert.match(await p.innerText('#smartResults'),/Café.*Km 0\.0/s);
+    assert.match(await p.innerText('#smartResults'),/El Ancla del Lago.*Km 0\.0/s);
+    await p.locator('#smartResults button').first().click();
+    const tip=p.locator('#mapCrear .smart-map-tooltip');
+    await tip.waitFor();
+    const tipBox=await tip.boundingBox();
+    console.log('Etiqueta',tipBox);
+    assert.ok(tipBox.width>80 && tipBox.height<40);
+    await p.click('#smartMap');
+    await p.waitForFunction(()=>{
+      const box=document.querySelector('#mapCrear .smart-map-tooltip')?.getBoundingClientRect();
+      return box && box.top>=0 && box.bottom<=innerHeight && box.left>=0 && box.right<=innerWidth;
+    });
+    if (process.env.POI_SCREENSHOT) await tip.screenshot({path:process.env.POI_SCREENSHOT});
+    await tip.locator('span').evaluate(span=>span.textContent='NombreMuyLargoSinEspaciosParaComprobarElAjusteDelTexto');
+    assert.ok(await tip.evaluate(el=>el.offsetWidth<=211 && el.scrollWidth<=el.clientWidth));
     await checkWidth();
     await p.click('#smartCancel');
     await p.click('[data-tool=loop]');
@@ -203,6 +217,12 @@ server.listen(0,'127.0.0.1',async ()=>{
     await p.click('#smartCancel');
     await p.click('#btnAnalyzeCreated');
     await p.waitForSelector('#vistaAnalizar');
+    await p.waitForSelector('#map canvas.maplibregl-canvas');
+    for (const id of ['map','mapCrear']) {
+      const selected=await p.locator('#'+id+' .leaflet-control-layers-base label').evaluateAll(
+        labels=>labels.find(label=>label.querySelector('input:checked'))?.textContent);
+      assert.match(selected,/OpenFreeMap/);
+    }
     const fallback = await browser.newPage({serviceWorkers:'block'});
     await fallback.addInitScript(()=>HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext,{
       apply(fn,canvas,args){return args[0]==='webgl2'?null:Reflect.apply(fn,canvas,args)}

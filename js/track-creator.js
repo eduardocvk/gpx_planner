@@ -57,28 +57,8 @@ function initCreator() {
     attributionControl: true
   }).setView([40.4167, -3.7033], 6);
 
-  const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>',
-    maxZoom: 19
-  });
-
-  const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-    attribution: '&copy; Esri',
-    maxZoom: 19
-  });
-
-  osmLayer.addTo(creator.map);
-
   creator.fountainsLayer = L.layerGroup();
-
-  const layers = {
-    '🗺️ Mapa': osmLayer,
-    '🛰️ Satélite': satLayer
-  };
-  addVectorMap(osmLayer, layers);
-  L.control.layers(layers, {
-    '🚰 Fuentes de agua potable': creator.fountainsLayer
-  }, { position: 'topright' }).addTo(creator.map);
+  setupRouteMapLayers(creator.map, creator.fountainsLayer);
 
   creator.map.on('overlayadd', event => {
     if (event.layer !== creator.fountainsLayer) return;

@@ -2290,6 +2290,14 @@ body:has(#vistaAnalizar:not(.hidden)) > footer { display: none; }
 #smartResults button[aria-pressed=true] { border-color:#1563ce; background:#edf5ff; color:#164997; }
 #smartPlan #avoidPanel { font-size:12px; padding-block:4px; }
 #smartStatus:empty { display:none; }
+.leaflet-tooltip.smart-map-tooltip {
+  width:max-content;
+  max-width:min(210px, 70vw);
+  white-space:normal;
+  overflow-wrap:anywhere;
+  text-align:center;
+  line-height:1.35;
+}
 #poiTypes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; }
 #smartPlan #poiTypes label { display:flex; align-items:center; margin:0; padding:6px; border:1px solid #dce5dd; border-radius:8px; font-size:12px; overflow-wrap:anywhere; }
 #poiTypes label:has(:checked) { background:#e2f5ea; color:#105a40; }
