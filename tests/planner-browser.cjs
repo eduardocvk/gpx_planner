@@ -189,6 +189,15 @@ server.listen(0,'127.0.0.1',async ()=>{
     for (const width of [1280,920,390,320]) {
       await p.setViewportSize({width,height:800});
       await p.click('#toggleProfile');
+      if (width <= 900) {
+        assert.ok(await p.isVisible('.app-header #creatorDistance'));
+        assert.equal(await p.isVisible('.planner-sidebar-heading'),false);
+        assert.ok(await p.isVisible('#planPanel #btnCreatorHelp'));
+        assert.ok((await p.locator('#mapCrear').boundingBox()).height >= 690);
+        assert.ok(await p.evaluate(()=>document.querySelector('.app-header').scrollWidth<=innerWidth));
+      } else {
+        assert.ok(await p.isVisible('#profileDock #creatorDistance'));
+      }
       console.log(width,await p.evaluate(()=>['#profileDock','#togglePlan','.creator-actions','#mapCrear .leaflet-control-layers','#mapCrear'].map(s=>{
         const el=document.querySelector(s),{x,y,width,height}=el.getBoundingClientRect();
         return [x,y,width,height,el.contains(document.elementFromPoint(x+width/2,y+height/2))];
@@ -285,6 +294,15 @@ server.listen(0,'127.0.0.1',async ()=>{
       await p.click('[aria-controls="'+id+'"]');
       assert.equal(await p.isVisible('#'+id),true);
       assert.equal(await p.locator('#analyzerDetails > div:visible').count(),1);
+      if (id==='routeSurface') {
+        await p.waitForSelector('#surfaceLegend .surface-legend-item');
+        const tops=await p.locator('#surfaceLegend .surface-legend-item').evaluateAll(items=>items.map(i=>i.offsetTop));
+        assert.equal(tops.length,4);
+        assert.equal(new Set(tops).size,1);
+        await p.click('#retrySurface');
+        await p.waitForSelector('#surfaceLegend .surface-legend-item');
+      }
+      if (id==='routeProfile') assert.ok((await p.locator('#chartContainer').boundingBox()).height<=150);
       assert.deepEqual(await mapView(),beforePanels);
       await checkWidth();
     }

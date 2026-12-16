@@ -274,6 +274,10 @@ async function performLocationSearch(query) {
         }
 
         searchInput.value = '';
+        if (matchMedia('(max-width:900px)').matches) {
+          searchInput.blur();
+          window.scrollTo({top:0,behavior:'instant'});
+        }
         resultsContainer.classList.add('hidden');
         addWaypoint(L.latLng(lat, lon), { label: item.label });
       });
@@ -1577,6 +1581,10 @@ function renderCreatorChart(allPoints) {
 
   creator.chart.setOption({
     grid: { left: '12%', right: '5%', bottom: '15%', top: '10%' },
+    media: [
+      {query:{maxWidth:500},option:{grid:{left:40,right:36,top:15,bottom:22},yAxis:{splitNumber:3}}},
+      {option:{grid:{left:'12%',right:'5%',bottom:'15%',top:'10%'},yAxis:{splitNumber:5}}}
+    ],
     tooltip: {
       trigger: 'axis',
       backgroundColor: 'rgba(255, 255, 255, 0.95)',
@@ -1864,10 +1872,25 @@ function plannerPadding() {
 
 function setupWorkspace() {
   const view = ui('vistaCrear');
+  // Use the same live values and button on both layouts, including after rotation.
+  const narrow = matchMedia('(max-width:900px)');
+  const stats = ui('profileDock').querySelector('.planner-stats');
+  const placeStats = () => {
+    if (narrow.matches) {
+      document.querySelector('.app-nav').before(stats);
+      ui('plannerWaypointCount').after(ui('btnCreatorHelp'));
+    } else {
+      ui('profileDock').prepend(stats);
+      view.querySelector('.planner-sidebar-heading').append(ui('btnCreatorHelp'));
+    }
+  };
+  placeStats();
+  narrow.addEventListener('change', placeStats);
   ui('chartCrear').addEventListener('pointerleave', () => creator.hoverPoint?.remove());
   const toggle = (id, cls, inverted) => {
     ui(id).onclick = () => {
       const active = view.classList.toggle(cls);
+      if (narrow.matches && id === 'toggleProfile' && active) window.scrollTo({top:0,behavior:'instant'});
       ui(id).setAttribute('aria-expanded', String(inverted ? !active : active));
       creator.hoverPoint?.remove();
       creator.chart?.resize();

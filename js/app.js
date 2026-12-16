@@ -650,22 +650,29 @@ async function overpassSurface(points, signal) {
   return surfaceSummary(distances,'overpass');
 }
 
-async function analyzeRouteSurface(points, savedSummary = null) {
+async function analyzeRouteSurface(points, savedSummary = null, refresh = false) {
   surfaceAnalysisController?.abort();
   const controller = surfaceAnalysisController = new AbortController();
   const retry = document.getElementById('retrySurface');
-  retry.hidden = true;
+  const previous = refresh ? parsedData.surfaceSummary : null;
+  retry.disabled = true;
+  retry.classList.remove('needs-retry');
   if (usableSurface(savedSummary) && !savedSummary.partial) {
     parsedData.surfaceSummary = savedSummary;
     renderSurfaceSummary(savedSummary, 'Guardado con el track');
+    retry.disabled = false;
     return;
   }
 
   renderSurfaceSummary(null, 'Estimando superficie…');
   try {
-    const summary = await getRouteSurfaceSummary(points, controller.signal);
+    const summary = await getRouteSurfaceSummary(points, controller.signal, refresh);
     if (controller.signal.aborted) return;
-    retry.hidden = usableSurface(summary) && !summary.partial;
+    retry.classList.toggle('needs-retry', !usableSurface(summary) || !!summary.partial);
+    if (previous && (!usableSurface(summary) || summary.partial)) {
+      renderSurfaceSummary(previous, 'Sin actualización · datos anteriores');
+      return;
+    }
     if (usableSurface(summary) && !summary.partial) {
       parsedData.surfaceSummary = summary;
       if (currentAnalyzedTrack) currentAnalyzedTrack.surfaceSummary = summary;
@@ -674,9 +681,11 @@ async function analyzeRouteSurface(points, savedSummary = null) {
   } catch (error) {
     if (controller.signal.aborted) return;
     console.warn('Surface analysis error:', error);
-    retry.hidden = false;
-    renderSurfaceSummary(surfaceSummary({asphalt:0,track:0,trail:0,unknown:points.at(-1).distance}),
-      'Servicio de superficies no disponible');
+    retry.classList.add('needs-retry');
+    renderSurfaceSummary(previous || surfaceSummary({asphalt:0,track:0,trail:0,unknown:points.at(-1).distance}),
+      previous ? 'Sin conexión · datos anteriores' : 'Servicio de superficies no disponible');
+  } finally {
+    if (!controller.signal.aborted) retry.disabled = false;
   }
 }
 
@@ -1406,6 +1415,20 @@ function renderChart() {
   chart.setOption({
     animationDuration: 350,
     grid: { left: 46, right: 38, bottom: 58, top: 18, containLabel: false },
+    media: [{
+      query: {maxHeight:165},
+      option: {
+        grid: {left:39, right:32, top:13, bottom:38},
+        yAxis: {splitNumber:3, name:''},
+        dataZoom: [{}, {height:13, bottom:2}]
+      }
+    }, {
+      option: {
+        grid: {left:46, right:38, top:18, bottom:58},
+        yAxis: {splitNumber:5, name:'m'},
+        dataZoom: [{}, {height:22, bottom:8}]
+      }
+    }],
     tooltip: {
       trigger: 'axis',
       confine: true,
@@ -2346,7 +2369,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (typeof initRouteReplayUI === 'function') initRouteReplayUI();
   setupAnalyzerMenu();
   document.getElementById('retrySurface').addEventListener('click', () => {
-    if (parsedData?.puntos?.length) analyzeRouteSurface(parsedData.puntos);
+    if (parsedData?.puntos?.length) analyzeRouteSurface(parsedData.puntos, null, true);
   });
   consumeSharedGPX();
   document.getElementById('btnCenterCurrentLocation')?.addEventListener('click', centerMapOnCurrentLocation);

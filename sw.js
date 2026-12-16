@@ -3,7 +3,7 @@
 // Cache-first for app shell, network-first for map tiles
 // =============================================
 
-const CACHE_NAME = 'gpx-planner-v45';
+const CACHE_NAME = 'gpx-planner-v46';
 const TILES_CACHE = 'gpx-planner-tiles-v1';
 const SHARED_GPX_CACHE = 'gpx-planner-shared-v1';
 const MAX_SHARED_GPX_SIZE = 25 * 1024 * 1024;
@@ -12,13 +12,13 @@ const MAX_TILES = 500;
 const APP_SHELL = [
   './',
   './index.html',
-  './css/style.css?v=45',
-  './js/surface.js?v=45',
-  './js/app.js?v=45',
-  './js/route-replay.js?v=45',
-  './js/track-creator.js?v=45',
-  './js/places.js?v=45',
-  './js/smart.js?v=45',
+  './css/style.css?v=46',
+  './js/surface.js?v=46',
+  './js/app.js?v=46',
+  './js/route-replay.js?v=46',
+  './js/track-creator.js?v=46',
+  './js/places.js?v=46',
+  './js/smart.js?v=46',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

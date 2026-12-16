@@ -131,10 +131,10 @@ async function matchSurfaceBatch(points, anchors, distances, signal, profile, ma
   matchSurfaceLegs(points, anchors, data.features?.[0], distances, matched);
 }
 
-async function getRouteSurfaceSummary(points, signal) {
+async function getRouteSurfaceSummary(points, signal, refresh = false) {
   signal.throwIfAborted();
   const {key,edges} = surfaceGeometry(points);
-  if (edges.includes(undefined)) {
+  if (!refresh && edges.includes(undefined)) {
     try {
       const cached = JSON.parse(localStorage.getItem(key));
       if (usableSurface(cached?.summary) && Date.now() - cached.time < 7 * 86400000) return cached.summary;
