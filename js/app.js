@@ -31,7 +31,6 @@ let trackCompareMap = null;
 let trackCompareLayers = [];
 let analysisFountainsLayer = null;
 let analysisFountainsVisible = false;
-let analysisFountainsRequestId = 0;
 
 
 // =============================================
@@ -952,6 +951,10 @@ function setupRouteMapLayers(target, fountains) {
 
   osmLayer.addTo(target);
   const layers = { '🗺️ Mapa': osmLayer, '🛰️ Satélite': satLayer };
+  layers['⛰️ Topográfico · IGN España'] = L.tileLayer('https://tms-mapa-raster.ign.es/1.0.0/mapa-raster/{z}/{x}/{-y}.jpeg', {
+    attribution: '© <a href="https://www.ign.es/web/ide-area-nodo-ide-ign">IGN España</a>',
+    maxNativeZoom: 17, maxZoom: 19
+  });
   addVectorMap(osmLayer, layers, target);
   L.control.layers(layers, {
     '🚰 Fuentes de agua potable': fountains
@@ -973,13 +976,12 @@ function initMap() {
   map.on('overlayadd', event => {
     if (event.layer !== analysisFountainsLayer) return;
     analysisFountainsVisible = true;
-    refreshAnalyzedFountains(true);
+    refreshAnalyzedFountains();
   });
   map.on('overlayremove', event => {
     if (event.layer === analysisFountainsLayer) {
       analysisFountainsVisible = false;
-      analysisFountainsRequestId++;
-      document.getElementById('analysisFountainStatus').textContent = '';
+      refreshAnalyzedFountains();
     }
   });
 
@@ -1052,9 +1054,6 @@ function updateMap(points) {
 
   window._startMarker = L.marker(latLngs[0], { icon: startIcon }).addTo(map);
   window._endMarker = L.marker(latLngs[latLngs.length - 1], { icon: endIcon }).addTo(map);
-  analysisFountainsRequestId++;
-  analysisFountainsLayer?.clearLayers();
-  document.getElementById('analysisFountainStatus').textContent = '';
   refreshAnalyzedFountains();
 }
 
@@ -1081,26 +1080,9 @@ function closeAnalysisPanel() {
   active?.focus({preventScroll:true});
 }
 
-async function refreshAnalyzedFountains(showFeedback = false) {
-  if (!analysisFountainsVisible || !analysisFountainsLayer || !parsedData?.puntos?.length) return;
-  if (typeof fetchCreatorFountains !== 'function' || typeof renderFountainsOnLayer !== 'function') return;
-  const requestId = ++analysisFountainsRequestId;
-  analysisFountainsLayer.clearLayers();
-  const status = document.getElementById('analysisFountainStatus');
-  status.textContent = 'Buscando fuentes junto al recorrido…';
-  const points = parsedData.puntos.map(point => [point.lat, point.lon, point.ele || 0]);
-  try {
-    const items = await fetchCreatorFountains(points);
-    if (requestId !== analysisFountainsRequestId || !analysisFountainsVisible) return;
-    renderFountainsOnLayer(analysisFountainsLayer, items);
-    status.textContent = items.length
-        ? `${items.length} ${items.length === 1 ? 'fuente encontrada' : 'fuentes encontradas'} junto al recorrido.`
-        : 'No hay fuentes de agua potable registradas junto al recorrido.';
-  } catch (error) {
-    console.warn('Analyzer fountain search error:', error);
-    if (requestId !== analysisFountainsRequestId || !analysisFountainsVisible) return;
-    status.textContent = 'No se pudieron consultar las fuentes. Desactiva y activa la capa para reintentar.';
-  }
+function refreshAnalyzedFountains() {
+  const points = analysisFountainsVisible && parsedData?.puntos?.map(p => [p.lat, p.lon]);
+  updateFountainLayer(analysisFountainsLayer, points, 'analysisFountainStatus');
 }
 
 function findNearestTrackPoint(dist) {
