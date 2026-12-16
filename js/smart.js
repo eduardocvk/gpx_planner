@@ -2,9 +2,14 @@
 const smart = { tool:'variants', generation:0, overlays:null, selected:null };
 const criterionIds = ['avoidFerry','avoidSteps','avoidMajor','avoidDirt','avoidSteep'];
 const poiCategories = {
-  food:['Restauración','["amenity"~"^(cafe|restaurant|bar|fast_food)$"]'],
+  water:['Agua potable','["amenity"="drinking_water"]["drinking_water"!="no"]','["amenity"="fountain"]["drinking_water"="yes"]','["natural"="spring"]["drinking_water"="yes"]'],
+  shops:['Alimentación','["shop"~"^(supermarket|convenience|bakery|grocery)$"]'],
+  picnic:['Merenderos','["tourism"="picnic_site"]','["leisure"="picnic_table"]'],
+  health:['Farmacias y salud','["amenity"~"^(pharmacy|clinic|hospital|doctors)$"]'],
+  toilets:['Aseos','["amenity"="toilets"]'],
+  food:['Bares, cafés y restaurantes','["amenity"~"^(cafe|restaurant|bar|pub|fast_food)$"]'],
   bike:['Servicios de bicicleta','["shop"="bicycle"]','["amenity"="bicycle_repair_station"]'],
-  nature:['Naturaleza','["tourism"="viewpoint"]','["natural"="peak"]','["waterway"="waterfall"]'],
+  nature:['Miradores y cumbres','["tourism"="viewpoint"]','["natural"~"^(peak|saddle)$"]','["waterway"="waterfall"]'],
   rail:['Estación','["railway"~"^(station|halt)$"]'],
   parking:['Aparcamiento','["amenity"="parking"]["access"!="private"]'],
   sleep:['Alojamiento','["tourism"~"^(hotel|hostel|camp_site|guest_house|alpine_hut)$"]','["amenity"="shelter"]'],
@@ -12,8 +17,8 @@ const poiCategories = {
 };
 
 function poiQuery(category,bbox) {
-  const [, ...filters] = poiCategories[category];
-  return '[out:json][timeout:25];(' + filters.map(f=>'nwr('+bbox+')'+f+';').join('') + ');out center body;';
+  const filters=[].concat(category).flatMap(t=>poiCategories[t].slice(1));
+  return '[out:json][timeout:10];(' + filters.map(f=>'nwr'+f+'('+bbox+');').join('') + ');out center tags;';
 }
 
 function restoreCriteria(settings = {}) {
@@ -41,17 +46,34 @@ function matchesCriteria({extras}, criteria) {
 
 function describeRoute(route) {
   const points = route.points;
-  let km=0, ascent=0;
+  let km=0, ascent=0, peak=null, left=0;
   route.distances = [0];
   const clean = cleanElevations(points);
   for (let i=1;i<points.length;i++) {
     const a=clean[i-1], b=clean[i];
     km += haversineDistanceCreator(a[0],a[1],b[0],b[1]);
     if (b[2]-a[2]>=1) ascent += b[2]-a[2];
+    // Maximum uphill grade over a window of at least 100 m.
+    while (km-route.distances[left+1]>=0.1) left++;
+    const span=km-route.distances[left];
+    if (span>=0.1) peak=Math.max(peak ?? 0,(b[2]-clean[left][2])/(10*span));
     route.distances.push(km);
   }
   route.km = km;
-  route.label = km.toFixed(2)+' km · '+(points.some(p=>p[2]) ? '+'+Math.round(ascent)+' m' : 'sin altitud');
+  const hasHeight=route.hasElevation ?? points.every(p=>Number.isFinite(p[2]));
+  route.ascent=hasHeight ? Math.round(ascent) : null;
+  route.label=km.toFixed(2)+' km · '+(hasHeight ? '+'+route.ascent+' m' : 'sin altitud');
+  const paved=new Set([1,3,4,5,6,7,14,18]), unpaved=new Set([2,8,9,10,11,12,13,15,16,17]);
+  let hard=0, soft=0;
+  for (const [from,to,code] of route.extras?.surface?.values || []) {
+    const length=route.distances[to]-route.distances[from];
+    if (!(length>0)) continue;
+    if (paved.has(code)) hard+=length;
+    if (unpaved.has(code)) soft+=length;
+  }
+  const surface=hard+soft ? Math.round(100*hard/km)+' % pavimentado · '+Math.round(100*soft/km)+' % sin pavimentar'+
+    (km-hard-soft>km*0.005 ? ' · resto desconocido' : '') : 'Sin datos de firme';
+  route.detail='Pendiente máx. (≥100 m) '+(hasHeight && peak!==null ? peak.toFixed(1)+' %' : '—')+' · '+surface;
   return route;
 }
 
@@ -67,7 +89,7 @@ function loopBearing(route) {
   return (angle+360)%360;
 }
 
-async function proposeLoops(start, km, heading, generation) {
+async function proposeLoops(start, km, heading, generation, target=null) {
   const routes=[];
   const base=Math.floor(Math.random()*100000);
   for (let i=0;i<3 && generation===smart.generation;i++) {
@@ -89,6 +111,11 @@ async function proposeLoops(start, km, heading, generation) {
     const bearing=loopBearing(route);
     const deviation=Math.abs((bearing-Number(heading)+540)%360-180);
     route.score=Math.abs(route.km-km)/km+(heading==='' ? 0 : deviation/90);
+    if (target!==null) {
+      route.score+=route.ascent===null ? Infinity : Math.abs(route.ascent-target)/Math.max(100,target);
+      route.detail+=(route.ascent===null ? ' · Desnivel desconocido' :
+        ' · '+(route.ascent>target?'+':'')+(route.ascent-target)+' m respecto al objetivo');
+    }
     route.label += ' · '+['N','NE','E','SE','S','SO','O','NO'][Math.round(bearing/45)%8];
     routes.push(route);
   }
@@ -107,6 +134,9 @@ function splitLoop(route) {
 
 function clearSmartPreview() {
   smart.generation++;
+  smart.controller?.abort();
+  smart.controller=null;
+  ui('smartStop').hidden=true;
   smart.overlays?.clearLayers();
   smart.selected=null;
   ui('smartResults').replaceChildren();
@@ -130,6 +160,16 @@ function refreshSmartPlan() {
 
 function setupSmartPlan() {
   smart.overlays=L.layerGroup().addTo(creator.map);
+  for (const [id,[name]] of Object.entries(poiCategories)) {
+    const label=document.createElement('label');
+    const input=document.createElement('input');
+    input.type='checkbox';
+    input.value=id;
+    input.checked=id==='water';
+    label.append(input,name);
+    ui('poiTypes').append(label);
+  }
+  ui('smartStop').onclick=clearSmartPreview;
   restoreCriteria();
   refreshSmartPlan();
   ui('smartPlan').addEventListener('toggle',()=>{
@@ -148,6 +188,7 @@ function setupSmartPlan() {
   }
   ui('smartPlan').addEventListener('change',e=>{
     clearSmartPreview();
+    ui('poiRadiusLabel').hidden=ui('poiScope').value==='map';
     if (criterionIds.includes(e.target.id)) {
       creator.criteria[e.target.id]=e.target.checked;
       persistDraft();
@@ -161,6 +202,11 @@ function setupSmartPlan() {
 }
 
 function previewChoices(choices, isPoi) {
+  smart.overlays.clearLayers();
+  ui('smartResults').replaceChildren();
+  smart.selected=null;
+  ui('smartActions').hidden=true;
+  if (!choices.length) return;
   const colors=['#dd5318','#853ed3','#007967'];
   const list=ui('smartResults');
   const entries=[];
@@ -188,10 +234,16 @@ function previewChoices(choices, isPoi) {
     shape.addTo(smart.overlays);
     const button=document.createElement('button');
     button.textContent=(i+1)+'. '+choice.label;
+    if (choice.detail) {
+      const detail=document.createElement('small');
+      detail.textContent=choice.detail;
+      button.append(detail);
+    }
     button.style.borderLeft='5px solid '+color;
     button.onclick=()=>select(i,true);
     const tooltip=document.createElement('span');
-    tooltip.textContent=button.textContent;
+    tooltip.textContent=choice.label;
+    tooltip.style.cssText='display:block;max-width:180px;white-space:normal;overflow-wrap:anywhere';
     shape.bindTooltip(tooltip);
     shape.on('click',()=>{
       select(i,false);
@@ -213,22 +265,57 @@ async function findProposals() {
   const status=ui('smartStatus');
   const start=creator.waypoints[0];
   const isPoi=smart.tool==='places';
-  if (!start) { status.textContent='Marca primero el inicio en el mapa.'; return; }
+  if (!start && !(isPoi && ui('poiScope').value==='map')) { status.textContent='Marca primero el inicio en el mapa.'; return; }
   if (creator.mode==='manual' && !isPoi) { status.textContent='Activa Vías / Sendas para calcular rutas.'; return; }
   ui('smartFind').disabled=true;
   status.textContent='Buscando…';
   try {
     let choices;
     if (isPoi) {
-      const type=ui('poiType').value;
-      const points=creator.routeSegments.length?getAllFlatPoints():[[start.lat,start.lng]];
-      const items=await fetchCreatorFountains(points,type);
-      choices=items.map(p=>({...p,label:p.name || poiCategories[type]?.[0] || 'Fuente'}));
-      choices.forEach(p=>p.distance=haversineDistanceCreator(start.lat,start.lng,p.lat,p.lon));
-      choices.sort((a,b)=>a.distance-b.distance);
+      const types=[...ui('poiTypes').querySelectorAll('input:checked')].map(input=>input.value);
+      if (!types.length) throw new Error('Selecciona al menos una categoría.');
+      const scope=ui('poiScope').value, radius=Number(ui('poiRadius').value);
+      const order=ui('poiOrder').value;
+      const points=creator.routeSegments.length?getAllFlatPoints():start?[[start.lat,start.lng]]:[];
+      const view=creator.map.getBounds();
+      const bounds=scope==='map' ? [view.getSouth(),view.getWest(),view.getNorth(),view.getEast()] : null;
+      smart.controller=new AbortController();
+      ui('smartStop').hidden=false;
+      const show=(items,final)=>{
+        const key=points.length<2 || order==='near' ? 'distance' : order==='offset' ? 'offset' : 'pass';
+        items.sort((a,b)=>a[key]-b[key] || a.offset-b.offset);
+        const rows=items.slice(0,60).map(p=>{
+          const category=poiCategories[p.type][0];
+          const position=points.length>1 ? 'Km '+p.pass.toFixed(1)+' · '+Math.round(p.offset)+' m del trazado' :
+            Math.round(p.distance)+' m del '+(bounds?'centro':'inicio');
+          return {...p,label:p.name || category,detail:(p.name ? category+' · ' : '')+position};
+        });
+        if (final) previewChoices(rows,true);
+        else {
+          ui('smartResults').replaceChildren(...rows.map(row=>{
+            const line=document.createElement('p');
+            line.textContent=row.label+' · '+row.detail;
+            return line;
+          }));
+        }
+      };
+      const progress=(items,i,total)=>{
+        if (generation!==smart.generation) return;
+        status.textContent='Consulta '+i+' de '+total+' · '+items.length+' lugares';
+        show(items,false);
+      };
+      const {items,failed,limited}=await searchPois(points,{types,radius,scope,bounds,progress,signal:smart.controller.signal});
+      if (generation!==smart.generation) return;
+      show(items,true);
+      status.textContent=(items.length ? items.length+' lugares'+(items.length>60?' · Primeros 60':'')+'. ' :
+        'Sin coincidencias en las zonas consultadas. ')+(failed ? 'Consultas pendientes: '+failed+'. Vuelve a buscar para reintentar. ' : '')+
+        (limited ? 'Resultados limitados por el proveedor. Reduce la zona o las categorías.' : '');
+      return;
     } else if (smart.tool==='loop') {
       if (!ui('loopKm').value || !ui('loopKm').checkValidity()) throw new Error('Elige entre 1 y 100 km enteros.');
-      choices=await proposeLoops(start,Number(ui('loopKm').value),ui('loopHeading').value,generation);
+      const goal=ui('loopAscent');
+      if (!goal.checkValidity()) throw new Error('Introduce un desnivel entero de cero o más metros.');
+      choices=await proposeLoops(start,Number(ui('loopKm').value),ui('loopHeading').value,generation,goal.value===''?null:Number(goal.value));
     } else {
       const i=Number(ui('smartLeg').value);
       const a=creator.waypoints[i], b=creator.waypoints[i+1];
@@ -244,16 +331,20 @@ async function findProposals() {
       choices.sort((a,b)=>Number(a.current)-Number(b.current));
     }
     if (generation!==smart.generation) return;
-    if (!isPoi) choices=Array.from(new Map(choices.map(c=>[JSON.stringify(c.points),c])).values());
-    if (!choices.length) throw new Error(isPoi?'No hay lugares de esa categoría cerca.':'Sin propuestas compatibles. Prueba otros filtros o puntos.');
-    status.textContent=isPoi ? choices.length+' lugares. Se muestran hasta 60, por cercanía al inicio.' :
+    choices=Array.from(new Map(choices.map(c=>[JSON.stringify(c.points),c])).values());
+    if (!choices.length) throw new Error('Sin propuestas compatibles. Prueba otros filtros o puntos.');
+    status.textContent=
       choices.length===1 && choices[0].current ? 'Solo se encontró el trazado actual. Prueba otro tramo o añade una parada.' :
       choices.length===1 ? 'Solo hay una propuesta disponible.' : 'Elige una propuesta para verla en el mapa.';
-    previewChoices(choices.slice(0,60),isPoi);
+    previewChoices(choices.slice(0,60),false);
   } catch (error) {
-    if (generation===smart.generation) status.textContent=isPoi?'No se encontraron lugares o el servicio no respondió.':error.message;
+    if (generation===smart.generation) status.textContent=error.message;
   } finally {
-    if (generation===smart.generation) ui('smartFind').disabled=false;
+    if (generation===smart.generation) {
+      ui('smartFind').disabled=false;
+      ui('smartStop').hidden=true;
+      smart.controller=null;
+    }
   }
 }
 
