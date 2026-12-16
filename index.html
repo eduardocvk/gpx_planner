@@ -35,7 +35,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="css/style.css?v=43">
+  <link rel="stylesheet" href="css/style.css?v=44">
 </head>
 
 <body class="bg-gray-100 text-gray-800 min-h-screen flex flex-col">
@@ -232,13 +232,14 @@
           <div>
             <div class="flex items-center gap-1.5">
               <h3 class="text-sm font-black text-gray-900 uppercase tracking-wider">🛣️ Superficie estimada</h3>
-              <span class="context-help" tabindex="0" role="img" aria-label="Calculada con los datos de vías y superficies de OpenStreetMap" data-tooltip="Calculada con los datos de vías y superficies de OpenStreetMap">?</span>
+              <span class="context-help" tabindex="0" role="img" aria-label="Estimación con datos de OpenStreetMap. Pavimento incluye asfalto, hormigón y adoquines." data-tooltip="Estimación con datos de OpenStreetMap. Pavimento incluye asfalto, hormigón y adoquines.">?</span>
             </div>
           </div>
           <div id="surfaceStatus" class="text-xs font-bold text-gray-500" role="status"></div>
         </div>
         <div id="surfaceBar" class="surface-bar" aria-label="Distribución de superficie"></div>
         <div id="surfaceLegend" class="surface-legend"></div>
+        <button type="button" id="retrySurface" hidden class="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">Volver a consultar</button>
       </section>
 
       </div>
@@ -615,7 +616,7 @@
       <section id="creatorSurfaceSection" class="planner-surface hidden glass-card p-3 rounded-xl shadow-sm fade-in">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
           <h3 class="text-xs font-black text-gray-800 uppercase tracking-wider">Superficie estimada</h3>
-          <div id="creatorSurfaceStatus" class="text-[10px] font-bold text-gray-500"></div>
+          <div id="creatorSurfaceStatus" role="status" class="text-[10px] font-bold text-gray-500"></div>
         </div>
         <div id="creatorSurfaceBar" class="surface-bar" aria-label="Distribución de superficie durante la creación"></div>
         <div id="creatorSurfaceLegend" class="surface-legend"></div>
@@ -719,10 +720,11 @@
   <!-- App Logic (Cache-busted) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
-  <script src="js/app.js?v=43"></script>
-  <script src="js/route-replay.js?v=43"></script>
-  <script src="js/track-creator.js?v=43"></script>
-  <script src="js/places.js?v=43"></script>
-  <script src="js/smart.js?v=43"></script>
+  <script src="js/surface.js?v=44"></script>
+  <script src="js/app.js?v=44"></script>
+  <script src="js/route-replay.js?v=44"></script>
+  <script src="js/track-creator.js?v=44"></script>
+  <script src="js/places.js?v=44"></script>
+  <script src="js/smart.js?v=44"></script>
 </body>
 </html>

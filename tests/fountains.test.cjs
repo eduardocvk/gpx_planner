@@ -7,15 +7,19 @@ function setup(respond) {
   const cache = new Map();
   const queries = [];
   const context = vm.createContext({
-    AbortController, setTimeout, clearTimeout,
+    AbortController, setTimeout, clearTimeout, URLSearchParams, creator:{apiKey:'test'},
     localStorage: { getItem: key => cache.get(key), setItem: (key, value) => cache.set(key, value) },
     fetch: async (url, options) => {
+      if (url.includes('openpoiservice')) return {ok:false,status:503};
       const query = new URLSearchParams(options.body).get('data');
       queries.push(query);
       return { ok: true, json: async () => respond(query, queries.length) };
     }
   });
   const haversine = source.slice(source.indexOf('function haversineDistanceCreator('));
+  for (const file of ['places','smart']) {
+    vm.runInContext(fs.readFileSync(`${__dirname}/../js/${file}.js`, 'utf8'), context);
+  }
   vm.runInContext(haversine.slice(0, haversine.indexOf('\n}') + 2), context);
   vm.runInContext(source.slice(source.indexOf('async function fetchCreatorFountains('), source.indexOf('function renderFountainsOnLayer(')), context);
   return { fetch: points => context.fetchCreatorFountains(points), queries, cache };
@@ -29,8 +33,8 @@ test('requests coordinates and accepts nodes and area centres, deduplicated acro
   const items = await app.fetch([[40, -3], [41, -3]]);
   assert.equal(items.length, 2);
   assert.ok(app.queries.length > 1);
-  assert.ok(app.queries.every(q => q.endsWith('out center body;')));
-  const boxes = app.queries.map(q => q.match(/nwr\(([^)]*)/)[1].split(',').map(Number));
+  assert.ok(app.queries.every(q => q.endsWith('out center tags;')));
+  const boxes = app.queries.map(q => q.match(/\]\(([^)]*)/)[1].split(',').map(Number));
   assert.ok(boxes.some(([south, , north]) => south < 40.5 && north > 40.5));
   assert.ok(boxes.slice(1).every((box, i) => box[0] <= boxes[i][2]));
   assert.match(app.queries[0], /drinking_water"!="no/);
@@ -50,7 +54,7 @@ test('cache includes route interior and ignores obsolete empty results', async (
 });
 test('incomplete Overpass responses use fallback and never cache a false empty result', async () => {
   const app = setup(() => ({ elements: [], remark: 'runtime error: Query timed out' }));
-  await assert.rejects(app.fetch([[40, -3], [40.01, -3]]), /timed out/);
+  await assert.rejects(app.fetch([[40, -3], [40.01, -3]]), /servicio de lugares/);
   assert.equal(app.queries.length, 2);
   assert.equal(app.cache.size, 0);
 });
@@ -59,7 +63,10 @@ test('valid empty results are cached; endpoint failure can recover', async () =>
     if (count === 1) throw new Error('Unavailable');
     return { elements: [] };
   });
-  assert.equal((await app.fetch([[40, -3], [40.01, -3]])).length, 0);
+  const route = [[40.01, -3], [40.02, -3]];
+  await assert.rejects(app.fetch(route), /servicio de lugares/);
+  assert.equal((await app.fetch(route)).length, 0);
+  assert.equal((await app.fetch(route)).length, 0);
   assert.equal(app.queries.length, 2);
   assert.equal(app.cache.size, 1);
 });

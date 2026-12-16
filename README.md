@@ -11,7 +11,7 @@ Analizador de rutas GPX con mapas interactivos y perfiles altimétricos coloread
 - 📊 **Perfil altimétrico** coloreado por pendiente (ECharts)
 - ⛰️ **Detección automática de subidas y puertos** con categoría, desnivel y pendientes
 - 📍 **Ubicación GPS sobre la ruta** con distancia al track y kilómetro más cercano
-- 🛣️ **Porcentaje estimado de asfalto, pista y sendero** a partir de OpenStreetMap
+- 🛣️ **Porcentaje estimado de pavimento, pista y sendero** con HeiGIT y OpenStreetMap
 - 🎨 **Comparación multitrack** con varias rutas y colores en un mismo mapa
 - ✏️ **Creador y editor de rutas** con inversión, eliminación de puntos y variantes
 - 🖼️ **Miniaturas con silueta y perfil** de los tracks guardados
@@ -31,7 +31,15 @@ La capa de fuentes mantiene un corredor de 400 m a lo largo de la ruta. Los dato
 - **Alternativas** compara distancia, ascenso estimado, pendiente máxima de subida en intervalos de al menos 100 m y firme según los datos disponibles. El comparador se refiere al tramo seleccionado.
 - **Circulares** ordena hasta tres propuestas por distancia, orientación y desnivel positivo. El objetivo es opcional y no garantiza una coincidencia exacta. La diferencia se indica en metros.
 
-Para comprobar la lógica ejecuta `node --test tests/planner.test.cjs`. Con Playwright y Chrome disponibles, ejecuta `node tests/planner-browser.cjs`. La variable de entorno `POI_LIVE=1` activa una búsqueda real en Madrid y `PLANNER_LIVE=1` prueba el servicio de rutas. Ejecuta cada modo por separado.
+## Superficie estimada
+
+Crear aprovecha los datos de firme y tipo de vía que [HeiGIT](https://giscience.github.io/openrouteservice/api-reference/endpoints/directions/extra-info/surface) devuelve con el recorrido. Los porcentajes se ponderan por distancia. Pavimento incluye asfalto, hormigón y adoquines. Pista y Sendero se distinguen con el tipo de vía cuando está disponible.
+
+Para analizar un GPX sin datos de firme se envía una muestra de coordenadas a HeiGIT en grupos de hasta 41 puntos. Se compara el recorrido en bicicleta con el original y, si la cobertura es baja, se prueba también a pie. El archivo y el trazado original no se modifican. Se descartan desvíos y muestras separadas más de 25 m. Las vías paralelas cercanas pueden dar lugar a errores. Si no se identifica ningún tramo se consultan vías próximas en Overpass de Private.coffee.
+
+La aplicación indica el porcentaje identificado y mantiene el resto en «Sin datos». Las estimaciones se guardan en la caché local durante siete días. Si falla la consulta, se puede reintentar desde Analizar → Superficie.
+
+Para comprobar la lógica ejecuta `node --test tests/*.test.cjs`. Con Playwright y Chrome disponibles, ejecuta `node tests/planner-browser.cjs`. Las variables de entorno `POI_LIVE=1`, `PLANNER_LIVE=1` y `SURFACE_LIVE=1` prueban los servicios reales de lugares, rutas y superficies en Madrid. Ejecuta cada modo por separado.
 
 
 ## Escala de pendientes

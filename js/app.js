@@ -24,7 +24,7 @@ let fileContent = '';
 let fileName = '';
 let deferredPrompt = null;
 let currentAnalyzedTrack = null;
-let surfaceAnalysisRequestId = 0;
+let surfaceAnalysisController;
 const selectedTrackIds = new Set();
 const historyTracksById = new Map();
 let trackCompareMap = null;
@@ -526,10 +526,9 @@ function parseGPX(text) {
   };
 }
 
-// Surface percentages are an estimate: GPX does not normally contain this
-// information, so nearby OpenStreetMap ways are matched to sampled track points.
+// Keep the stored keys compatible with previously saved plans.
 const SURFACE_TYPES = {
-  asphalt: { label: 'Asfalto', color: '#334155' },
+  asphalt: { label: 'Pavimento', color: '#334155' },
   track: { label: 'Pista', color: '#d97706' },
   trail: { label: 'Sendero', color: '#16a34a' },
   unknown: { label: 'Sin datos', color: '#cbd5e1' }
@@ -541,11 +540,10 @@ function classifyOSMWay(tags = {}) {
   const paved = ['asphalt', 'paved', 'concrete', 'concrete:plates', 'concrete:lanes', 'paving_stones', 'sett', 'cobblestone'];
   const unpaved = ['unpaved', 'gravel', 'fine_gravel', 'compacted', 'dirt', 'earth', 'ground', 'sand', 'mud', 'grass', 'woodchips', 'rock'];
 
-  if (['path', 'footway', 'bridleway', 'steps'].includes(highway)) return 'trail';
-  if (highway === 'track') return 'track';
+  if (highway === 'steps') return 'trail';
   if (paved.includes(surface)) return 'asphalt';
-  if (unpaved.includes(surface)) return 'track';
-  if (['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'living_street', 'service', 'unclassified', 'cycleway'].includes(highway)) return 'asphalt';
+  if (['path', 'footway', 'bridleway'].includes(highway)) return 'trail';
+  if (highway === 'track' || unpaved.includes(surface)) return 'track';
   return 'unknown';
 }
 
@@ -578,12 +576,7 @@ function samplePointsForSurface(points) {
   return samples.filter(Boolean);
 }
 
-function getSurfaceCacheKey(points) {
-  if (!points?.length) return '';
-  const first = points[0];
-  const last = points[points.length - 1];
-  return `surface:${first.lat.toFixed(4)},${first.lon.toFixed(4)}:${last.lat.toFixed(4)},${last.lon.toFixed(4)}:${(last.distance || 0).toFixed(1)}`;
-}
+
 
 function renderSurfaceSummary(summary, message = '', target = 'surface') {
   const prefix = target === 'creator' ? 'creatorSurface' : 'surface';
@@ -593,16 +586,7 @@ function renderSurfaceSummary(summary, message = '', target = 'surface') {
   const legend = document.getElementById(`${prefix}Legend`);
   if (!section || !status || !bar || !legend) return;
   section.classList.remove('hidden');
-  if (target === 'creator') {
-    status.className = 'context-help';
-    status.textContent = '?';
-    status.tabIndex = 0;
-    status.setAttribute('role', 'img');
-    status.setAttribute('aria-label', message || 'Información sobre la estimación');
-    status.dataset.tooltip = message || 'Información sobre la estimación';
-  } else {
-    status.textContent = message;
-  }
+  status.textContent = message;
 
   if (!summary) {
     bar.innerHTML = '<span class="surface-loading"></span>';
@@ -623,49 +607,33 @@ function renderSurfaceSummary(summary, message = '', target = 'surface') {
       <span class="surface-dot" style="background:${meta.color}"></span>
       <span>${meta.label}</span>
       <strong>${item.percentage.toFixed(1)}%</strong>
-      <small>${item.km.toFixed(1)} km</small>
+      <small>${item.km > 0 && item.km < 0.1 ? Math.round(item.km * 1000) + ' m' : item.km.toFixed(1) + ' km'}</small>
     </div>`;
   }).join('');
 }
 
-async function fetchOSMWaysForSurface(samples) {
-  const wayQueries = samples.map(point => `way(around:35,${point.lat.toFixed(6)},${point.lon.toFixed(6)})["highway"];`).join('\n');
-  const query = `[out:json][timeout:25];(${wayQueries});out tags geom;`;
-  const endpoints = [
-    'https://overpass-api.de/api/interpreter',
-    'https://overpass.kumi.systems/api/interpreter'
-  ];
-  let lastError = null;
-  for (const endpoint of endpoints) {
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-        body: `data=${encodeURIComponent(query)}`
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      return (data.elements || []).filter(element => element.type === 'way' && element.geometry?.length > 1);
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError || new Error('OpenStreetMap no respondió');
+async function fetchOSMWaysForSurface(samples, signal) {
+  const queries = samples.map(p => `way(around:30,${p.lat.toFixed(6)},${p.lon.toFixed(6)})["highway"];`);
+  const query = '[out:json][timeout:9];(' + queries.join('') + ');out tags geom;';
+  const response = await fetch('https://overpass.private.coffee/api/interpreter', {
+    method:'POST', body:new URLSearchParams({data:query}),
+    signal:AbortSignal.any([signal, AbortSignal.timeout(10000)])
+  });
+  if (!response.ok) throw Error('Overpass HTTP ' + response.status);
+  const data = await response.json();
+  if (data.remark || !Array.isArray(data.elements)) throw Error('Respuesta incompleta de Overpass');
+  return data.elements.filter(element => element.type === 'way' && element.geometry?.length > 1);
 }
 
-async function getRouteSurfaceSummary(points) {
-  const cacheKey = getSurfaceCacheKey(points);
-  try {
-    const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
-    if (cached?.summary && Date.now() - cached.savedAt < 7 * 24 * 60 * 60 * 1000) return cached.summary;
-  } catch (_) {}
-
+async function overpassSurface(points, signal) {
   const samples = samplePointsForSurface(points);
-  const ways = await fetchOSMWaysForSurface(samples);
+  const midpoints = samples.slice(1).map((next, i) =>
+    interpolateTrackPoint(points, (samples[i].distance + next.distance) / 2));
+  const ways = await fetchOSMWaysForSurface(midpoints, signal);
   const distances = { asphalt: 0, track: 0, trail: 0, unknown: 0 };
   for (let index = 0; index < samples.length - 1; index++) {
-    const point = samples[index];
-    const segmentKm = Math.max(0, samples[index + 1].distance - point.distance);
+    const segmentKm = samples[index+1].distance - samples[index].distance;
+    const point = midpoints[index];
     let nearestDistance = Infinity;
     let nearestType = 'unknown';
     for (const way of ways) {
@@ -677,39 +645,38 @@ async function getRouteSurfaceSummary(points) {
         }
       }
     }
-    distances[nearestDistance <= 55 ? nearestType : 'unknown'] += segmentKm;
+    distances[nearestDistance <= 25 ? nearestType : 'unknown'] += segmentKm;
   }
-  const total = Object.values(distances).reduce((sum, value) => sum + value, 0) || 1;
-  const summary = Object.fromEntries(Object.entries(distances).map(([key, km]) => [key, { km, percentage: km / total * 100 }]));
-  try { localStorage.setItem(cacheKey, JSON.stringify({ savedAt: Date.now(), summary })); } catch (_) {}
-  return summary;
+  return surfaceSummary(distances,'overpass');
 }
 
 async function analyzeRouteSurface(points, savedSummary = null) {
-  const requestId = ++surfaceAnalysisRequestId;
-  if (savedSummary) {
+  surfaceAnalysisController?.abort();
+  const controller = surfaceAnalysisController = new AbortController();
+  const retry = document.getElementById('retrySurface');
+  retry.hidden = true;
+  if (usableSurface(savedSummary) && !savedSummary.partial) {
     parsedData.surfaceSummary = savedSummary;
     renderSurfaceSummary(savedSummary, 'Guardado con el track');
     return;
   }
 
-  renderSurfaceSummary(null, 'Consultando OpenStreetMap…');
+  renderSurfaceSummary(null, 'Estimando superficie…');
   try {
-    const summary = await getRouteSurfaceSummary(points);
-    if (requestId !== surfaceAnalysisRequestId) return;
-    parsedData.surfaceSummary = summary;
-    if (currentAnalyzedTrack) currentAnalyzedTrack.surfaceSummary = summary;
-    renderSurfaceSummary(summary, 'Estimación OSM');
+    const summary = await getRouteSurfaceSummary(points, controller.signal);
+    if (controller.signal.aborted) return;
+    retry.hidden = usableSurface(summary) && !summary.partial;
+    if (usableSurface(summary) && !summary.partial) {
+      parsedData.surfaceSummary = summary;
+      if (currentAnalyzedTrack) currentAnalyzedTrack.surfaceSummary = summary;
+    }
+    renderSurfaceSummary(summary, surfaceMessage(summary));
   } catch (error) {
-    if (requestId !== surfaceAnalysisRequestId) return;
+    if (controller.signal.aborted) return;
     console.warn('Surface analysis error:', error);
-    const unknownSummary = {
-      asphalt: { km: 0, percentage: 0 },
-      track: { km: 0, percentage: 0 },
-      trail: { km: 0, percentage: 0 },
-      unknown: { km: points.at(-1)?.distance || 0, percentage: 100 }
-    };
-    renderSurfaceSummary(unknownSummary, 'No se pudo consultar OSM');
+    retry.hidden = false;
+    renderSurfaceSummary(surfaceSummary({asphalt:0,track:0,trail:0,unknown:points.at(-1).distance}),
+      'Servicio de superficies no disponible');
   }
 }
 
@@ -2374,6 +2341,9 @@ document.addEventListener('DOMContentLoaded', () => {
   initChart();
   if (typeof initRouteReplayUI === 'function') initRouteReplayUI();
   setupAnalyzerMenu();
+  document.getElementById('retrySurface').addEventListener('click', () => {
+    if (parsedData?.puntos?.length) analyzeRouteSurface(parsedData.puntos);
+  });
   consumeSharedGPX();
   document.getElementById('btnCenterCurrentLocation')?.addEventListener('click', centerMapOnCurrentLocation);
   document.getElementById('btnFitAnalyzedRoute')?.addEventListener('click', fitAnalyzedRoute);

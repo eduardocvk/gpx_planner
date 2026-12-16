@@ -46,6 +46,46 @@ server.listen(0,'127.0.0.1',async ()=>{
     await p.waitForSelector('#tablaHistorial .btn-edit');
     assert.match(await p.innerText('#tablaHistorial'),/Anterior/);
     await create();
+    if (process.env.SURFACE_LIVE) {
+      await p.unroute('**/v2/directions/**');
+      await p.unroute('**/interpreter*');
+      const calls=[];
+      p.on('response',r=>{
+        if (/directions|interpreter/.test(r.url())) {
+          calls.push(new URL(r.url()).pathname);
+          console.log(r.status(),calls.at(-1));
+        }
+      });
+      p.on('console',m=>{ if (/superficie|surface analysis/i.test(m.text())) console.log(m.text().slice(0,160)) });
+      await p.evaluate(async()=>{
+        await addWaypoint(L.latLng(40.4168,-3.7038));
+        await addWaypoint(L.latLng(40.423,-3.718));
+      });
+      await p.waitForFunction(()=>creator.surfaceSummary,null,{timeout:25000});
+      console.log('Crear',await p.innerText('#creatorSurfaceSection'));
+      assert.equal(calls.length,1);
+      const gpx=await p.evaluate(()=>generateCreatorGPX('Madrid'));
+      const imported=await browser.newPage({serviceWorkers:'block',viewport:{width:390,height:800}});
+      await imported.goto(url,{waitUntil:'domcontentloaded',timeout:45000});
+      await imported.click('#tabCrear');
+      for (const [name,text] of [['Madrid',gpx],['Corto','<gpx><trk><name>Corto</name><trkseg>'+
+          Array.from({length:25},(_,i)=>'<trkpt lat="'+(40.4168+i*0.00015)+'" lon="-3.6889"><ele>'+(650+i)+'</ele></trkpt>').join('')+
+          '</trkseg></trk></gpx>']]) {
+        await imported.setInputFiles('#gpxFile',{name:name+'.gpx',mimeType:'application/gpx+xml',buffer:Buffer.from(text)});
+        await imported.waitForFunction(n=>document.getElementById('trackName').textContent===n,name);
+        await imported.click('[aria-controls=routeSurface]');
+        await imported.waitForFunction(()=>document.getElementById('surfaceLegend').children.length>0,null,{timeout:40000});
+        console.log(name,await imported.innerText('#surfaceSection'));
+        if (process.env.SURFACE_SCREENSHOT) {
+          await imported.waitForTimeout(1400);
+          await imported.screenshot({path:process.env.SURFACE_SCREENSHOT+name+'.png'});
+        }
+        assert.match(await imported.innerText('#surfaceStatus'),/HeiGIT/);
+        await imported.click('#tabCrear');
+      }
+      assert.deepEqual(errors,[]);
+      return;
+    }
     if (process.env.POI_LIVE) {
       await p.unroute('**/interpreter*');
       await p.evaluate(()=>addWaypoint(L.latLng(40.4168,-3.7038)));
